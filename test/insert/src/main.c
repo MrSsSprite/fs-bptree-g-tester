@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "harness.h"
 #include "scenarios.h"
+#include "extended.h"
 #include "failures.h"
 #include "progress.h"
 #include "unity.h"
@@ -14,6 +15,7 @@ static const struct test_group groups[] = {
     { "empty", test_insert_empty },
     { "permutations", test_insert_permutations },
     { "growth", test_insert_growth },
+    { "layouts", test_insert_layouts },
     { "comparators", test_insert_comparators },
     { "binary", test_insert_binary },
     { "equivalence", test_insert_equivalence },

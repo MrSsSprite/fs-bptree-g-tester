@@ -5,7 +5,7 @@ TARGET := $(BIN_DIR)/$(TARGET_NAME)
 UNIT_OBJ_DIR := $(OBJ_DIR)/$(TARGET_NAME)
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src -Isrc -D_POSIX_C_SOURCE=200809L
 UNIT_FLAGS := -std=c99 -Werror
-UNIT_SRCS := main.c harness.c oracle.c scenarios.c failures.c
+UNIT_SRCS := main.c harness.c oracle.c scenarios.c extended.c failures.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(UNIT_SRCS:.c=.o))
 IMAGE_OBJ := $(UNIT_OBJ_DIR)/common/temp_image.o
 ORACLE_CHECK := $(UNIT_OBJ_DIR)/checks/oracle

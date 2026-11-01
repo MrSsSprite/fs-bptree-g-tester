@@ -92,6 +92,7 @@ Every group exercises both lite and normal layouts.
 | `empty` | Initialized and independently generated rootless images; empty unload/reload, first root creation, input overwrite, duplicate rejection, and continued growth. |
 | `permutations` | All permutations of four keys; duplicates against the full root leaf; reopen, grow, and retry existing keys. |
 | `growth` | Ascending, descending, alternating-end, and seeded shuffled insertions; repeated duplicates; multiple checkpoints; one-record leaves. |
+| `layouts` | Odd leaf capacities 3/5, ordinary 512-byte blocks, 257-byte keys and 513-byte values; every gap around capacity and a two-insert 8/16-width regression. |
 | `comparators` | Ascending and descending signed order with non-unit comparison results; signed integer extremes and values whose numeric and byte orders differ. |
 | `binary` | Key/value widths 1/1, 3/7, 7/3, and 9/1; ascending and descending lexicographic order; embedded NULs; zero and `ff` records; common-prefix keys; independent values. |
 | `equivalence` | Byte-distinct keys with equal two-byte prefixes, ascending and descending prefix order, and an all-equivalent comparator; first-value preservation across growth and reopening. |
@@ -151,9 +152,7 @@ resource errors.
 
 `check` runs those checker regressions, then the actual insertion executable.
 It fails when the implementation violates the contract; a passing checker
-regression does not convert a conformance failure into success. See
-[the observed failure](FINDINGS.md) for a four-insertion reproducer found in
-the current core.
+regression does not convert a conformance failure into success.
 
 The new unit sources and independent image backend are compiled as
 C99 with the repository warning flags and `-Werror`; core objects keep the
