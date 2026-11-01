@@ -5,13 +5,15 @@ TARGET := $(BIN_DIR)/$(TARGET_NAME)
 UNIT_OBJ_DIR := $(OBJ_DIR)/$(TARGET_NAME)
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src -Isrc -D_POSIX_C_SOURCE=200809L
 UNIT_FLAGS := -std=c99 -Werror
-UNIT_SRCS := main.c harness.c oracle.c scenarios.c extended.c sampling.c failures.c
+UNIT_SRCS := main.c harness.c oracle.c scenarios.c extended.c sampling.c failures.c guard_buffer.c guarded.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(UNIT_SRCS:.c=.o))
 IMAGE_OBJ := $(UNIT_OBJ_DIR)/common/temp_image.o
 ORACLE_CHECK := $(UNIT_OBJ_DIR)/checks/oracle
 SAMPLING_CHECK := $(UNIT_OBJ_DIR)/checks/sampling
+GUARD_CHECK := $(UNIT_OBJ_DIR)/checks/guard_buffer
+GUARD_CHECK_OBJ := $(UNIT_OBJ_DIR)/checks/guard_buffer_impl.o
 
-.PHONY: all check check-harness check-oracle check-sampling clean
+.PHONY: all check check-harness check-oracle check-sampling check-guard-buffer clean
 all: $(TARGET)
 
 $(TARGET): $(UNIT_OBJS) $(IMAGE_OBJ) $(PREREQ_OBJS)
@@ -40,7 +42,17 @@ $(SAMPLING_CHECK): checks/sampling.c src/sampling.c src/sampling.h $(IMAGE_OBJ)
 check-sampling: $(SAMPLING_CHECK)
 	$(SAMPLING_CHECK)
 
-check-harness: all check-oracle check-sampling
+$(GUARD_CHECK_OBJ): src/guard_buffer.c src/guard_buffer.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -Dmprotect=guard_test_mprotect -Dmunmap=guard_test_munmap -Dopen=guard_test_open -Dclose=guard_test_close -c $< -o $@
+
+$(GUARD_CHECK): checks/guard_buffer.c src/guard_buffer.h $(GUARD_CHECK_OBJ)
+	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) $< $(GUARD_CHECK_OBJ) -o $@
+
+check-guard-buffer: $(GUARD_CHECK)
+	$(GUARD_CHECK)
+
+check-harness: all check-oracle check-sampling check-guard-buffer
 	CC='$(CC)' python3 checks/integration.py
 
 check: check-harness

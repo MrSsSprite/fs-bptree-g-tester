@@ -17,6 +17,8 @@ make insert
 ./bin/insert --case permutations --layout normal
 ./bin/insert --case growth --seed 12345 --work-dir .cache/insert-replay
 make -C test/insert check-oracle
+make -C test/insert check-sampling
+make -C test/insert check-guard-buffer
 make -C test/insert check-harness
 make -C test/insert check
 ```
@@ -98,7 +100,8 @@ Every group exercises both lite and normal layouts.
 | `comparators` | Ascending and descending signed order with non-unit comparison results; signed integer extremes and values whose numeric and byte orders differ. |
 | `binary` | Key/value widths 1/1, 3/7, 7/3, and 9/1; ascending and descending lexicographic order; embedded NULs; zero and `ff` records; common-prefix keys; independent values. |
 | `equivalence` | Byte-distinct keys with equal two-byte prefixes, ascending and descending prefix order, and an all-equivalent comparator; first-value preservation across growth and reopening. |
-| `ownership` | Unaligned guarded buffers, input immutability, separate key/value overwrite and release, exact-sized allocations, allocation reuse, and identical or overlapping key/value storage. |
+| `ownership` | Unaligned buffers with canaries, input immutability, separate key/value overwrite and release, exact-sized allocations, allocation reuse, and identical or overlapping key/value storage. |
+| `guarded` | Separate read-only, end-of-page key/value buffers followed by inaccessible pages; creation, nonfull insertion, full-leaf growth and duplicate rejection in isolated, supervised children. |
 | `fixtures` | Independently generated full trees, parents or higher ancestors with space, asymmetric occupancy, and tall trees with one-record leaves. Heights 1 and 2 exhaust gaps; taller shapes cover every feasible pair of child positions across levels and anchor sparse overrides. |
 | `cold` | New-key insertion is the first tree operation after loading independent full/stopped-cascade fixtures, including odd leaf capacities; no preceding duplicate check or live traversal warms the fixture. |
 | `cache` | Minimum two-slot cache for root insertion and cold searches with room, plus a working set larger than a 16-slot cache. |
@@ -137,6 +140,34 @@ leaves collapse equivalent roles. These are input coverage choices; final
 verification still permits any legal split distribution. `check-sampling`
 independently checks pairwise coverage, sparse anchors, and output bounds.
 
+## Guarded input processes
+
+Each guarded case prepares its fixture and two independent mappings in a child
+process. Input ends at the final byte of a readable page, and the following
+page is `PROT_NONE`. After copying the source, the readable page becomes
+read-only. Anonymous POSIX mappings are preferred on macOS/Linux; platforms
+without either anonymous-mapping spelling use `/dev/zero`. The helper supports
+nonzero widths no larger than a page and reports unsupported setup explicitly.
+The byte comparator reads exactly three key bytes and handles unaligned input;
+the value width is seven bytes.
+
+The child checks return codes and the complete live model, unmaps both inputs,
+checks live state again, then verifies persistence with the independent backend.
+The parent receives phase events through a pipe and inspects `waitpid` status.
+A signal reports its number and phase. Normal child failures distinguish setup
+(20), insertion return/input checks (21), live/persisted observation (22), and
+cleanup (23). A five-second monotonic deadline kills and reaps a stuck child.
+Unsupported OS facilities are setup failures, not silent insertion successes.
+The parent incorporates reported child counters into the ordinary summary.
+
+Failed children retain a `guard-XXXXXX` container with `child.log`,
+`status.json`, and any scenario files prepared below it. The expected manifest,
+attempted input bytes and phase are saved before calling insertion, so a signal
+does not erase the attempted operation. An image left by a signal need not be
+complete or flushed; no rollback guarantee is inferred. Successful containers
+are removed. End guards detect accesses crossing that page boundary, not all
+possible invalid accesses or underreads.
+
 ## Failure evidence and checker checks
 
 An unexpected failure retains the scenario directory and reports its path.
@@ -169,6 +200,12 @@ damage, and persisted-only payload damage. The live adversaries are repaired
 during unload, proving that the earlier live check still fails when the final
 image would pass. Stale-errno checks cover success, duplicates, and real
 resource errors.
+Guard regressions separately prove that one-byte key/value overreads and writes
+are caught, normal accesses pass, hung children are stopped, and each failure
+phase is classified correctly. Core-free helper checks cover unsupported widths
+and cleanup after either page-protection setup step fails. These test-owned
+substitutes validate the checker; they do not add the deferred allocation or
+file-I/O failure-injection feature for insertion.
 
 `check` runs those checker regressions, then the actual insertion executable.
 It fails when the implementation violates the contract; a passing checker

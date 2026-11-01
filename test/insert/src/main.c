@@ -3,6 +3,7 @@
 #include "scenarios.h"
 #include "extended.h"
 #include "failures.h"
+#include "guarded.h"
 #include "progress.h"
 #include "unity.h"
 #include <errno.h>
@@ -22,6 +23,7 @@ static const struct test_group groups[] = {
     { "binary", test_insert_binary },
     { "equivalence", test_insert_equivalence },
     { "ownership", test_insert_ownership },
+    { "guarded", test_insert_guarded },
     { "fixtures", test_insert_fixtures },
     { "cold", test_insert_cold },
     { "cache", test_insert_cache },
@@ -40,6 +42,7 @@ static void run_group(void)
 void setUp(void) { }
 void tearDown(void)
 {
+    insert_guarded_cleanup();
     insert_scenarios_cleanup();
     insert_cleanup();
 }

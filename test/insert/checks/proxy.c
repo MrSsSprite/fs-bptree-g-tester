@@ -1,7 +1,10 @@
 /* Test-owned adversaries around public calls; no target source is inspected. */
 #define _POSIX_C_SOURCE 200809L
 #include "harness.h"
+#include "guard_buffer.h"
 
+#include <errno.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -54,6 +57,28 @@ static _Bool mode_is(const char *name)
    return mode != NULL && strcmp(mode, name) == 0;
 }
 
+int checked_guarded_buffer_create(struct guarded_buffer *out, const void *source, size_t size)
+{
+   if (mode_is("guard-setup") || (mode_is("guard-value-setup") && size == 7)) {
+      errno = EINVAL;
+      return -1;
+   }
+   return guarded_buffer_create(out, source, size);
+}
+
+int checked_guarded_buffer_destroy(struct guarded_buffer *buffer)
+{
+   static _Bool cleanup_failed;
+   if (buffer->mapping) trace("unmap", insert_state.tree, 0);
+   int status = guarded_buffer_destroy(buffer);
+   if (mode_is("guard-cleanup") && !cleanup_failed) {
+      cleanup_failed = 1;
+      errno = EIO;
+      return -1;
+   }
+   return status;
+}
+
 static void require(_Bool condition, const char *detail)
 {
    if (!condition)
@@ -92,6 +117,20 @@ static struct bptr_node *first_leaf(struct bptr *tree)
 int checked_bptr_insert(struct bptr *tree, const void *key, const void *value)
 {
    trace("insert", tree, 0);
+   /* Deliberately invalid substitutes prove the guard itself detects these
+    * accesses. They run only in the isolated child selected by the checks. */
+   if (mode_is("guard-read-key")) {
+      volatile unsigned char byte = ((const unsigned char *)key)[tree->key_size];
+      (void)byte;
+   }
+   if (mode_is("guard-read-value")) {
+      volatile unsigned char byte = ((const unsigned char *)value)[tree->value_size];
+      (void)byte;
+   }
+   if (mode_is("guard-write-key")) *(unsigned char *)(uintptr_t)key ^= 1;
+   if (mode_is("guard-write-value")) *(unsigned char *)(uintptr_t)value ^= 1;
+   if (mode_is("guard-hang")) for (;;) pause();
+   if (mode_is("guard-exit")) _exit(1);
    if (mode_is("success-noop")) return BPTR_E_SUCCESS;
    int status = bptr_insert(tree, key, value);
    trace("return", tree, status);

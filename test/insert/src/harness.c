@@ -17,10 +17,26 @@ static unsigned active_context;
 uint64_t insert_seed = UINT64_C(0x61c8864680b583eb);
 const char *insert_work_dir = ".cache/insert";
 
-static struct {
-    size_t cases, operations, inserted, duplicates, live_checks, checkpoints;
-    size_t errors;
-} totals;
+static struct insert_counts totals;
+void (*insert_phase_callback)(const char *phase);
+
+void insert_phase(const char *phase)
+{
+    if (insert_phase_callback) insert_phase_callback(phase);
+}
+
+void insert_counts_read(struct insert_counts *counts) { *counts = totals; }
+
+void insert_counts_add(const struct insert_counts *counts)
+{
+    totals.cases += counts->cases;
+    totals.operations += counts->operations;
+    totals.inserted += counts->inserted;
+    totals.duplicates += counts->duplicates;
+    totals.live_checks += counts->live_checks;
+    totals.checkpoints += counts->checkpoints;
+    totals.errors += counts->errors;
+}
 
 static void hex_write(FILE *output, const void *data, size_t count)
 {
@@ -95,6 +111,7 @@ void insert_require(_Bool ok, const char *format, ...)
     snprintf(message, sizeof message, "%s operation %zu: %s",
              insert_state.name, insert_state.operations, detail);
     insert_state.failed = 1;
+    insert_phase("failure");
     progress_break();
     if (insert_state.dir[0]) {
         char path[PATH_MAX];
@@ -110,6 +127,12 @@ void insert_require(_Bool ok, const char *format, ...)
             (void)manifest_write(insert_state.manifest, NULL);
     }
     TEST_FAIL_MESSAGE(message);
+}
+
+void insert_save_expected(void)
+{
+    insert_require(manifest_write(insert_state.manifest, NULL) == 0,
+                   "write pre-insertion expected manifest");
 }
 
 static void make_directory(const char *path)
@@ -138,6 +161,8 @@ static void owned_path(char *path, size_t size, const char *name)
     int n = snprintf(path, size, "%s/%s", insert_state.dir, name);
     insert_require(n > 0 && (size_t)n < size, "owned path is too long");
 }
+
+void insert_prepare_workdir(void) { make_directory(insert_work_dir); }
 
 void insert_begin(const char *name, const struct insert_config *config)
 {
@@ -174,6 +199,7 @@ void insert_begin(const char *name, const struct insert_config *config)
 
 void insert_create(void)
 {
+    insert_phase("setup");
     struct insert_state *s = &insert_state;
     const struct temp_layout *l = &s->config.layout;
     insert_require(!s->tree && !s->model.count, "create requires an empty model");
@@ -224,6 +250,7 @@ static void verify_image(const struct temp_image_shape *shape)
 
 void insert_generate(const struct temp_image_shape *shape)
 {
+    insert_phase("setup");
     struct insert_state *s = &insert_state;
     struct temp_records records = { s->model.count, &s->model, model_record };
     struct temp_order order = { &s->model, model_compare };
@@ -268,8 +295,10 @@ static int call_insert(const void *key, const void *value, int expected,
     progress_update("    insert %s: operation %zu", s->name, s->operations);
     /* Deliberately stale; neither its old nor new value is an oracle. */
     bptr_errno = s->operations % 2 ? BPTR_E_FSEEK : BPTR_E_KEY_EXIST;
+    insert_phase("insertion");
     int status = bptr_insert(s->tree, key, value);
     operation_log(expected, status, phase);
+    insert_phase("return-code");
     char key_hex[65];
     size_t shown = s->model.key_size < 32 ? s->model.key_size : 32;
     for (size_t i = 0; i < shown; i++)
@@ -330,6 +359,7 @@ void insert_expect_error(const void *key, const void *value, int expected,
 
 void insert_check_live(void)
 {
+    insert_phase("live-observer");
     insert_state.live_checks++;
     totals.live_checks++;
     const struct temp_layout *layout = &insert_state.config.layout;
@@ -360,6 +390,7 @@ void insert_close(void)
 {
     struct insert_state *s = &insert_state;
     if (!s->tree) return;
+    insert_phase("cleanup");
     release_references();
     int status = bptr_unload(s->tree);
     if (status == 0 || status == BPTR_E_FCLOSE) s->tree = NULL;
@@ -379,6 +410,7 @@ void insert_checkpoint(_Bool reopen)
 {
     struct insert_state *s = &insert_state;
     insert_close();
+    insert_phase("persisted-observer");
     insert_require(manifest_write(s->manifest, NULL) == 0, "write expected manifest");
     verify_image(NULL);
     s->checkpoints++;
@@ -393,6 +425,7 @@ void insert_checkpoint(_Bool reopen)
 
 static void remove_owned(void)
 {
+    insert_phase("cleanup");
     static const char *names[] = {
         "instance.bptr", "operations.jsonl", "expected.json", "initial.json"
     };
@@ -428,6 +461,7 @@ void insert_discard(void)
 
 static void cleanup_active(void)
 {
+    insert_phase("cleanup");
     struct insert_state *s = &insert_state;
     if (Unity.CurrentTestFailed) s->failed = 1;
     if (s->failed && s->manifest[0]) (void)manifest_write(s->manifest, NULL);

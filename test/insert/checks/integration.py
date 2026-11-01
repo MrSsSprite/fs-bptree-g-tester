@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import struct
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 UNIT = ROOT / "test/insert"
 GROUPS = ["empty", "permutations", "growth", "layouts", "batches", "instances", "comparators", "binary", "equivalence",
-          "ownership", "fixtures", "cold", "cache", "cache-errors", "io-errors"]
+          "ownership", "guarded", "fixtures", "cold", "cache", "cache-errors", "io-errors"]
 
 
 def run(arguments, *, cwd, env=None, expected=0):
@@ -41,9 +42,13 @@ def build_proxy(work):
     objects = []
     for source in sorted((UNIT / "src").glob("*.c")):
         target = work / (source.stem + ".o")
+        guard_flags = ([] if source.stem == "guard_buffer" else
+                       ["-Dguarded_buffer_create=checked_guarded_buffer_create",
+                        "-Dguarded_buffer_destroy=checked_guarded_buffer_destroy"])
         run([*compiler, *flags, "-Dbptr_insert=checked_bptr_insert",
              "-Dbptr_unload=checked_bptr_unload", "-Dbptr_load=checked_bptr_load",
-             "-Dbptr_node_fetch=checked_bptr_node_fetch", "-c", source, "-o", target],
+             "-Dbptr_node_fetch=checked_bptr_node_fetch", *guard_flags,
+             "-c", source, "-o", target],
             cwd=ROOT)
         objects.append(target)
     proxy = work / "proxy.o"
@@ -311,6 +316,68 @@ def extension_checks(binary, parent):
     print("insert harness: layouts, batches, live contexts and first-operation cold inserts: PASS", flush=True)
 
 
+def guarded_checks(binary, parent):
+    work, directory, before = prepare_work(parent, "guarded-pass")
+    trace = work / "trace.jsonl"
+    env = dict(os.environ, INSERT_CHECK_TRACE=str(trace))
+    result = run([binary, "--case", "guarded", "--work-dir", directory], cwd=work, env=env)
+    assert "2 Tests 0 Failures 0 Ignored" in result.stdout.decode(), result.stdout
+    assert "8 cases, 8 operations (6 inserted, 2 duplicates" in result.stdout.decode()
+    assert "26 live checks, 8 checkpoints" in result.stdout.decode()
+    assert not result.stderr and not list(directory.glob("guard-*")), result.stderr
+    preserved(directory, before)
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    names = {f"guard-{scenario}-{layout}" for scenario in
+             ("creation", "nonfull", "full", "duplicate") for layout in ("normal", "lite")}
+    assert {e["case"] for e in events} == names
+    for name in names:
+        case = [e for e in events if e["case"] == name]
+        returns = [e["status"] for e in case if e["event"] == "return"]
+        assert returns == ([-4] if "duplicate" in name else [0]), (name, returns)
+        unmapped = [i for i, e in enumerate(case) if e["event"] == "unmap"]
+        assert len(unmapped) == 2 and any(e["event"] == "observe" for e in case[:unmapped[0]])
+        assert any(e["event"] == "observe" for e in case[unmapped[-1] + 1:]), name
+    cases = [
+        ("guard-read-key", "signal", "insertion", -1),
+        ("guard-read-value", "signal", "insertion", -1),
+        ("guard-write-key", "signal", "insertion", -1),
+        ("guard-write-value", "signal", "insertion", -1),
+        ("guard-hang", "timeout", "insertion", -1),
+        ("guard-exit", "insertion-return", "insertion", 1),
+        ("guard-setup", "setup", "setup", 20),
+        ("guard-value-setup", "setup", "setup", 20),
+        ("wrong-return", "insertion-return", "return-code", 21),
+        ("live-count", "observer", "live-observer", 22),
+        ("guard-cleanup", "cleanup", "cleanup", 23),
+    ]
+    for mode, category, phase, exit_code in cases:
+        work, directory, before = prepare_work(parent, mode)
+        trace = work / "trace.jsonl"
+        env = dict(os.environ, INSERT_CHECK_MODE=mode, INSERT_CHECK_TRACE=str(trace))
+        result = run([binary, "--case", "guarded", "--layout", "normal",
+                      "--work-dir", directory], cwd=work, env=env, expected=1)
+        retained = re.findall(r"insert: retained guarded case ([^\n]+)", result.stderr.decode())
+        assert len(retained) == 1, (mode, result.stdout, result.stderr)
+        container = Path(retained[0])
+        assert list(directory.glob("guard-*")) == [container]
+        report = json.loads((container / "status.json").read_text())
+        assert (report["category"], report["phase"], report["exit"]) == (category, phase, exit_code), report
+        if category == "signal":
+            assert report["signal"] in (signal.SIGSEGV, signal.SIGBUS), report
+        assert report["timeout"] == (category == "timeout"), report
+        log = (container / "child.log").read_text()
+        assert "guarded: guard-creation-normal phase=" in log, log
+        if phase == "insertion":
+            assert "guarded input: key=800008 value=eeeeeeeeeeeeee" in log, log
+            child = list(container.glob("run-*"))
+            assert len(child) == 1 and (child[0] / "expected.json").is_file()
+        if mode == "guard-value-setup":
+            events = [json.loads(line) for line in trace.read_text().splitlines()]
+            assert sum(e["event"] == "unmap" for e in events) == 1
+        preserved(directory, before)
+    print("insert harness: guarded signals, timeout, phase classification and artifacts: PASS", flush=True)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="insert-harness-") as temporary:
         work = Path(temporary)
@@ -321,6 +388,7 @@ def main():
         mutation_checks(binary, work)
         replay_checks(binary, work)
         extension_checks(binary, work)
+        guarded_checks(binary, work)
     print("insert harness integration: PASS", flush=True)
 
 

@@ -32,8 +32,20 @@ extern struct insert_state insert_state;
 extern uint64_t insert_seed;
 extern const char *insert_work_dir;
 
+struct insert_counts {
+    size_t cases, operations, inserted, duplicates, live_checks, checkpoints, errors;
+};
+/* Guarded child processes report phase and aggregate only completed counters.
+ * Ordinary tests leave the hook NULL. No phase hook observes library nodes. */
+extern void (*insert_phase_callback)(const char *phase);
+void insert_phase(const char *phase);
+void insert_save_expected(void);
+void insert_counts_read(struct insert_counts *counts);
+void insert_counts_add(const struct insert_counts *counts);
+
 void insert_require(_Bool ok, const char *format, ...);
 void insert_begin(const char *name, const struct insert_config *config);
+void insert_prepare_workdir(void);
 void insert_create(void);
 void insert_seed_record(const void *key, const void *value);
 void insert_generate(const struct temp_image_shape *shape);
