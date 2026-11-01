@@ -10,6 +10,7 @@ void test_cache_capacity_boundaries(void);
 void test_cache_fifo_eviction(void);
 void test_cache_reference_counting(void);
 void test_cache_leaf_layouts(void);
+void test_cache_branch_layouts(void);
 void test_cache_hash_collisions(void);
 void test_cache_hash_collision_deletion(void);
 int cache_collisions_cleanup(void);

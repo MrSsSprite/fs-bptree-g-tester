@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CASE_COUNT = 10
+CASE_COUNT = 11
 
 
 def replace_once(source, old, new):
@@ -38,6 +38,7 @@ def run(binary, directory, failed_case=None, other_failures=False):
         assert f":{failed_case}:FAIL:" in result.stdout, result.stdout
     else:
         assert result.stdout.count("\tLeaf layout (") == 48, "incomplete leaf layout matrix"
+        assert result.stdout.count("\tBranch layout (") == 48, "incomplete branch layout matrix"
     assert not result.stderr, result.stderr
     return result
 
@@ -101,6 +102,24 @@ def layout_mutants(directory):
     for name, old, new in changes:
         mutant = source[:start] + replace_once(segment, old, new) + source[end:]
         yield build(directory, name, {relative: mutant}), "test_cache_leaf_layouts"
+    anchor = "   iter_write(buf_it, node->vals, _node_val_arr_size(self, node));"
+    changes = [
+        ("branch-last-child-omitted", "   iter_write(buf_it, node->vals, _node_val_arr_size(self, node) -\n"
+         "      (node->is_leaf ? 0 : (self->is_lite ? 4 : 8)));"),
+        ("branch-children-swapped", anchor + "\n   if (!node->is_leaf && node->key_count > 0)\n    {\n"
+         "      char *values = (char *)self->fbuf + 64 + self->key_size * node->key_count;\n"
+         "      size_t width = self->is_lite ? 4 : 8;\n      char first[8];\n"
+         "      memcpy(first, values, width);\n      memcpy(values, values + width, width);\n"
+         "      memcpy(values + width, first, width);\n    }"),
+        ("branch-normal-pointers-truncated", anchor + "\n   if (!node->is_leaf && !self->is_lite)\n    {\n"
+         "      char *values = (char *)self->fbuf + 64 + self->key_size * node->key_count;\n"
+         "      for (size_t i = 0; i <= node->key_count; i++)\n       {\n"
+         "         uint64_t value;\n         memcpy(&value, values + i * 8, 8);\n"
+         "         value = (uint32_t)value;\n         memcpy(values + i * 8, &value, 8);\n       }\n    }"),
+    ]
+    for name, new in changes:
+        mutant = source[:start] + replace_once(segment, anchor, new) + source[end:]
+        yield build(directory, name, {relative: mutant}), "test_cache_branch_layouts"
 
 
 def build(directory, name, sources):

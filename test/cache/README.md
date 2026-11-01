@@ -10,6 +10,14 @@ metadata field after disk reload and a cold reopen. The other pinned node
 must also remain intact, so these layouts exercise pool storage rather than
 only initialization. Fixtures are independent node blocks, without traversal.
 
+`test_cache_branch_layouts` runs the same 48 configurations with a full branch
+node and leaf neighbors. Every separator key and all `key_count + 1` child
+pointers must survive dirty eviction and cold reopen, including the last
+pointer. Independent blocks use high-bit pointer patterns without traversing
+them: normal pointers exceed `UINT32_MAX`, and lite pointers set bit 31.
+Reusing the branch slot for a leaf before reload checks the node type, flags,
+level and value-buffer position as well as the stored contents.
+
 `test_cache_fifo_eviction` releases two cached nodes in both orders, with an
 optional cache hit and final release that moves the oldest entry to the tail.
 Both allocation and fetch pressure must reuse the oldest released node's slot.
@@ -63,7 +71,7 @@ Build with `make clean && make cache`, then run `./bin/cache` from the worktree
 root. Each run creates a private directory under `bptr_files/` and keeps every
 fixture inside it, so concurrent cache runs and caller-prepared images do not
 interfere. Unity teardown unloads and removes owned fixtures even when an
-assertion aborts a case. All ten cases remove their private directory on exit;
+assertion aborts a case. All eleven cases remove their private directory on exit;
 cleanup errors make the run fail.
 
 `make -C test/cache check` checks repeat and concurrent runs with existing
@@ -78,3 +86,5 @@ Error mutants return NULL without setting an error for capacities 0 and 1 or
 the cache-full probe; each must fail its own error-code assertion.
 Layout mutants drop the last value byte in small nodes or the last key byte
 in large nodes; the full-payload layout case must reject each.
+Branch mutants omit the last child, swap children or truncate normal pointers
+to 32 bits; the branch layout case must reject each.
