@@ -12,6 +12,7 @@ void test_insert_binary(void);
 void test_insert_equivalence(void);
 void test_insert_ownership(void);
 void test_insert_fixtures(void);
+void test_insert_cold(void);
 void test_insert_cache(void);
 void insert_scenarios_cleanup(void);
 

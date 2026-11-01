@@ -17,8 +17,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 UNIT = ROOT / "test/insert"
-GROUPS = ["empty", "permutations", "growth", "comparators", "binary", "equivalence",
-          "ownership", "fixtures", "cache", "cache-errors", "io-errors"]
+GROUPS = ["empty", "permutations", "growth", "layouts", "batches", "instances", "comparators", "binary", "equivalence",
+          "ownership", "fixtures", "cold", "cache", "cache-errors", "io-errors"]
 
 
 def run(arguments, *, cwd, env=None, expected=0):
@@ -42,7 +42,8 @@ def build_proxy(work):
     for source in sorted((UNIT / "src").glob("*.c")):
         target = work / (source.stem + ".o")
         run([*compiler, *flags, "-Dbptr_insert=checked_bptr_insert",
-             "-Dbptr_unload=checked_bptr_unload", "-c", source, "-o", target],
+             "-Dbptr_unload=checked_bptr_unload", "-Dbptr_load=checked_bptr_load",
+             "-Dbptr_node_fetch=checked_bptr_node_fetch", "-c", source, "-o", target],
             cwd=ROOT)
         objects.append(target)
     proxy = work / "proxy.o"
@@ -248,6 +249,68 @@ def replay_checks(binary, parent):
           flush=True)
 
 
+def extension_checks(binary, parent):
+    for group, cases in (("layouts", 320), ("batches", 12), ("instances", 8), ("cold", None)):
+        work, directory, before = prepare_work(parent, group)
+        trace = work / "trace.jsonl"
+        env = dict(os.environ, INSERT_CHECK_TRACE=str(trace))
+        result = run([binary, "--case", group, "--work-dir", directory], cwd=work, env=env)
+        output = result.stdout.decode()
+        assert "2 Tests 0 Failures 0 Ignored" in output, output
+        if cases is not None: assert f"{cases} cases," in output, output
+        assert not result.stderr and not list(directory.glob("run-*")), result.stderr
+        preserved(directory, before)
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        if group == "layouts":
+            layouts = {(e["node_size"], e["key_size"], e["value_size"]) for e in events}
+            assert layouts == {(112, 8, 8), (144, 8, 8), (128, 8, 16),
+                               (512, 8, 8), (8192, 257, 513)}, layouts
+            assert sum(e["event"] == "insert" and e["case"].startswith("two-insert-")
+                       for e in events) == 4
+        if group == "batches":
+            # Count uninterrupted insertion calls between tester reads/closes.
+            longest = current = 0
+            for event in events:
+                if event["event"] == "insert":
+                    current += 1
+                    longest = max(longest, current)
+                elif event["event"] in ("observe", "close", "load"):
+                    current = 0
+            assert longest >= 192, longest
+            assert {e["cache"] for e in events} == {16, 4096}
+        if group == "instances":
+            live, reloaded_with_peer = set(), 0
+            for event in events:
+                if event["event"] == "insert": live.add(event["case"])
+                elif event["event"] == "close": live.discard(event["case"])
+                elif event["event"] == "load" and live: reloaded_with_peer += 1
+            assert reloaded_with_peer == 8, reloaded_with_peer
+            assert {e["key_size"] for e in events} == {3, 8}
+        if group == "cold":
+            firsts, returns = {}, {}
+            for event in events:
+                case = event["case"]
+                if event["event"] in ("observe", "insert"):
+                    firsts.setdefault(case, event["event"])
+                elif event["event"] == "return":
+                    returns.setdefault(case, event["status"])
+            assert len(firsts) > 100 and set(firsts.values()) == {"insert"}, firsts
+            assert len(returns) == len(firsts) and set(returns.values()) == {0}, returns
+    # A failure with one case parked must retain and close BOTH owned trees.
+    work, directory, before = prepare_work(parent, "instances-failed")
+    env = dict(os.environ, INSERT_CHECK_MODE="instance-return")
+    result = run([binary, "--case", "instances", "--layout", "normal",
+                  "--work-dir", directory], cwd=work, env=env, expected=1)
+    retained = re.findall(r"insert: retained failed case ([^\n]+)", result.stderr.decode())
+    assert len(retained) == 2, (result.stdout, result.stderr)
+    assert set(map(Path, retained)) == set(directory.glob("run-*"))
+    for path in map(Path, retained):
+        model = json.loads((path / "expected.json").read_text())
+        assert records_from_image(path / "instance.bptr") == model["records"]
+    preserved(directory, before)
+    print("insert harness: layouts, batches, live contexts and first-operation cold inserts: PASS", flush=True)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="insert-harness-") as temporary:
         work = Path(temporary)
@@ -257,6 +320,7 @@ def main():
         error_groups(binary, work)
         mutation_checks(binary, work)
         replay_checks(binary, work)
+        extension_checks(binary, work)
     print("insert harness integration: PASS", flush=True)
 
 

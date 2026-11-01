@@ -1,5 +1,6 @@
 #include "scenarios.h"
 #include "harness.h"
+#include "sampling.h"
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -473,27 +474,22 @@ void test_insert_ownership(void)
 }
 
 static void fixture_trials(const char *tag, const struct insert_config *config,
-                           const struct temp_image_shape *shape, _Bool exhaustive)
+                           const struct temp_image_shape *shape, _Bool exhaustive,
+                           _Bool cold)
 {
     struct temp_image_stats stats;
     struct temp_image_result result;
-    size_t gaps[10], gap_count = 0;
+    size_t gaps[8192], gap_count = 0;
     int status = temp_image_plan(&config->layout, shape, &stats, &result);
     insert_require(status == TEMP_IMAGE_OK, "%s: fixture planning failed: %s: %s",
                    tag, result.invariant, result.detail);
     insert_require(stats.records < 10000, "%s: unreasonable fixture record total", tag);
     if (!exhaustive) {
-        size_t count = (size_t)stats.records;
-        size_t leaf = (config->layout.node_size - 64) /
-                      (config->layout.key_size + config->layout.value_size);
-        size_t candidates[] = {0, 1, leaf - 1, leaf, leaf + 1,
-                               count / 2, count / 2 + 1, count - 1, count};
-        for (size_t i = 0; i < sizeof candidates / sizeof *candidates; i++) {
-            _Bool seen = 0;
-            if (candidates[i] > count) continue;
-            for (size_t j = 0; j < gap_count; j++) seen |= gaps[j] == candidates[i];
-            if (!seen) gaps[gap_count++] = candidates[i];
-        }
+        char reason[400];
+        status = insert_sample_gaps(&config->layout, shape, gaps,
+                                    sizeof gaps / sizeof *gaps, &gap_count,
+                                    reason, sizeof reason);
+        insert_require(status == 0, "%s: %s", tag, reason);
     }
     size_t trials = exhaustive ? (size_t)stats.records + 1 : gap_count;
     for (size_t trial = 0; trial < trials; trial++) {
@@ -510,8 +506,10 @@ static void fixture_trials(const char *tag, const struct insert_config *config,
         }
         insert_generate(shape);
         int64_t neighbor = -512 + (int64_t)(gap < stats.records ? gap : gap - 1) * 16;
-        memset(value, 0x9b, config->layout.value_size);
-        insert_apply(&neighbor, value);
+        if (!cold) {
+            memset(value, 0x9b, config->layout.value_size);
+            insert_apply(&neighbor, value);
+        }
         int64_t key = -520 + (int64_t)gap * 16;
         value_bytes(value, config->layout.value_size, gap + 5700);
         insert_apply(&key, value);
@@ -534,24 +532,24 @@ void test_insert_fixtures(void)
         uint32_t pointer_size = lite ? 4 : 8;
         uint32_t branch_capacity = (128 - 64 - pointer_size) / (8 + pointer_size);
         struct temp_image_shape shape = {1, NULL, 0};
-        fixture_trials("full-h1", &config, &shape, 1);
+        fixture_trials("full-h1", &config, &shape, 1, 0);
         shape.height = 2;
-        fixture_trials("full-h2", &config, &shape, 1);
+        fixture_trials("full-h2", &config, &shape, 1, 0);
         shape.height = 3;
-        fixture_trials("full-h3", &config, &shape, 0);
+        fixture_trials("full-h3", &config, &shape, 0, 0);
         shape.height = 4;
-        fixture_trials("full-h4", &config, &shape, 0);
+        fixture_trials("full-h4", &config, &shape, 0, 0);
 
         struct temp_occupancy root_room = {NULL, 0, branch_capacity - 1};
         shape = (struct temp_image_shape){2, &root_room, 1};
-        fixture_trials("parent-room", &config, &shape, 1);
+        fixture_trials("parent-room", &config, &shape, 1, 0);
         shape.height = 3;
-        fixture_trials("higher-ancestor-room", &config, &shape, 0);
+        fixture_trials("higher-ancestor-room", &config, &shape, 0, 0);
 
         uint32_t first[] = {0};
         struct temp_occupancy below_room = {first, 1, branch_capacity - 1};
         shape = (struct temp_image_shape){3, &below_room, 1};
-        fixture_trials("lower-ancestor-room", &config, &shape, 0);
+        fixture_trials("lower-ancestor-room", &config, &shape, 0, 0);
 
         uint32_t second[] = {1}, leaf[] = {0, 1};
         struct temp_occupancy uneven[] = {
@@ -559,11 +557,40 @@ void test_insert_fixtures(void)
             {second, 1, branch_capacity / 2 + 1}, {leaf, 2, 2}
         };
         shape = (struct temp_image_shape){3, uneven, sizeof uneven / sizeof *uneven};
-        fixture_trials("asymmetric", &config, &shape, 0);
+        fixture_trials("asymmetric", &config, &shape, 0, 0);
 
         config = numeric_config(lite, lite ? 92 : 104, lite ? 8 : 16, 0, 4096);
         shape = (struct temp_image_shape){5, NULL, 0};
-        fixture_trials("one-record-h5", &config, &shape, 0);
+        fixture_trials("one-record-h5", &config, &shape, 0, 0);
+    }
+}
+
+void test_insert_cold(void)
+{
+    for (unsigned lite = 0; lite < 2; lite++) {
+        if (insert_scenario_layout >= 0 && lite != (unsigned)insert_scenario_layout) continue;
+        struct insert_config config = numeric_config(lite, 128, 8, 0, 4096);
+        struct temp_image_shape shape = {1, NULL, 0};
+        fixture_trials("cold-full-h1", &config, &shape, 1, 1);
+        shape.height = 2;
+        fixture_trials("cold-full-h2", &config, &shape, 1, 1);
+        shape.height = 3;
+        fixture_trials("cold-full-h3", &config, &shape, 0, 1);
+        shape.height = 4;
+        fixture_trials("cold-full-h4", &config, &shape, 0, 1);
+        uint32_t pointer = lite ? 4 : 8;
+        uint32_t capacity = (128 - 64 - pointer) / (8 + pointer);
+        struct temp_occupancy room = {NULL, 0, capacity - 1};
+        shape = (struct temp_image_shape){3, &room, 1};
+        fixture_trials("cold-root-room", &config, &shape, 0, 1);
+        uint32_t path[] = {1};
+        room.path = path;
+        room.depth = 1;
+        shape.height = 4;
+        fixture_trials("cold-inner-room", &config, &shape, 0, 1);
+        config.layout.node_size = 112; /* odd leaf capacity in a cold cascade */
+        shape = (struct temp_image_shape){3, NULL, 0};
+        fixture_trials("cold-odd-h3", &config, &shape, 0, 1);
     }
 }
 

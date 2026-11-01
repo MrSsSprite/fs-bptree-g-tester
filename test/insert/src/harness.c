@@ -12,6 +12,8 @@
 #include <unistd.h>
 
 struct insert_state insert_state;
+static struct insert_state parked[2];
+static unsigned active_context;
 uint64_t insert_seed = UINT64_C(0x61c8864680b583eb);
 const char *insert_work_dir = ".cache/insert";
 
@@ -283,16 +285,37 @@ static int call_insert(const void *key, const void *value, int expected,
     return status;
 }
 
-void insert_apply(const void *key, const void *value)
+static void apply(const void *key, const void *value, _Bool observe)
 {
     struct insert_state *s = &insert_state;
     int expected = insert_model_add(&s->model, key, value);
     insert_require(expected == 0 || expected == BPTR_E_KEY_EXIST,
                    "reference model insertion failed: %d", expected);
-    int status = call_insert(key, value, expected, "insert");
+    int status = call_insert(key, value, expected, observe ? "insert" : "batch");
     if (status == 0) { s->inserted++; totals.inserted++; }
     else { s->duplicates++; totals.duplicates++; }
-    insert_check_live();
+    if (observe) insert_check_live();
+}
+
+void insert_apply(const void *key, const void *value)
+{
+    apply(key, value, 1);
+}
+
+void insert_apply_unobserved(const void *key, const void *value)
+{
+    apply(key, value, 0);
+}
+
+void insert_select(unsigned context)
+{
+    insert_require(context < sizeof parked / sizeof *parked,
+                   "invalid case context %u", context);
+    if (context == active_context) return;
+    parked[active_context] = insert_state;
+    insert_state = parked[context];
+    memset(&parked[context], 0, sizeof parked[context]);
+    active_context = context;
 }
 
 void insert_expect_error(const void *key, const void *value, int expected,
@@ -403,10 +426,11 @@ void insert_discard(void)
     remove_owned();
 }
 
-void insert_cleanup(void)
+static void cleanup_active(void)
 {
     struct insert_state *s = &insert_state;
     if (Unity.CurrentTestFailed) s->failed = 1;
+    if (s->failed && s->manifest[0]) (void)manifest_write(s->manifest, NULL);
     release_references();
     if (s->tree) {
         int status = bptr_unload(s->tree);
@@ -428,6 +452,15 @@ void insert_cleanup(void)
     insert_model_free(&s->model);
     free(s->input_copy);
     memset(s, 0, sizeof *s);
+}
+
+void insert_cleanup(void)
+{
+    for (unsigned context = 0; context < sizeof parked / sizeof *parked; context++) {
+        insert_select(context);
+        cleanup_active();
+    }
+    insert_select(0);
 }
 
 void insert_summary(void)

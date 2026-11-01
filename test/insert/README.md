@@ -93,14 +93,24 @@ Every group exercises both lite and normal layouts.
 | `permutations` | All permutations of four keys; duplicates against the full root leaf; reopen, grow, and retry existing keys. |
 | `growth` | Ascending, descending, alternating-end, and seeded shuffled insertions; repeated duplicates; multiple checkpoints; one-record leaves. |
 | `layouts` | Odd leaf capacities 3/5, ordinary 512-byte blocks, 257-byte keys and 513-byte values; every gap around capacity and a two-insert 8/16-width regression. |
+| `batches` | Ascending, descending and seeded shuffled batches with duplicates; no intervening tree reads, large/16-slot caches, live checks before persistence and cold continuation after checkpoints. |
+| `instances` | Two simultaneously open trees with independent models, widths, comparators, layouts and caches; alternating insertion and reload while the peer remains open. |
 | `comparators` | Ascending and descending signed order with non-unit comparison results; signed integer extremes and values whose numeric and byte orders differ. |
 | `binary` | Key/value widths 1/1, 3/7, 7/3, and 9/1; ascending and descending lexicographic order; embedded NULs; zero and `ff` records; common-prefix keys; independent values. |
 | `equivalence` | Byte-distinct keys with equal two-byte prefixes, ascending and descending prefix order, and an all-equivalent comparator; first-value preservation across growth and reopening. |
 | `ownership` | Unaligned guarded buffers, input immutability, separate key/value overwrite and release, exact-sized allocations, allocation reuse, and identical or overlapping key/value storage. |
-| `fixtures` | Independently generated full trees, parents or higher ancestors with space, asymmetric occupancy, and tall trees with one-record leaves. Heights 1 and 2 exhaust insertion gaps in the selected full and parent-room shapes; taller shapes use explicit boundary/interior samples. |
+| `fixtures` | Independently generated full trees, parents or higher ancestors with space, asymmetric occupancy, and tall trees with one-record leaves. Heights 1 and 2 exhaust gaps; taller shapes cover every feasible pair of child positions across levels and anchor sparse overrides. |
+| `cold` | New-key insertion is the first tree operation after loading independent full/stopped-cascade fixtures, including odd leaf capacities; no preceding duplicate check or live traversal warms the fixture. |
 | `cache` | Minimum two-slot cache for root insertion and cold searches with room, plus a working set larger than a 16-slot cache. |
 | `cache-errors` | Pins block root and descendant fetches, followed by cache-slot reuse checks. A separate full-leaf case permits search under the pins but blocks allocation needed by insertion. |
 | `io-errors` | Cold loads of disposable images truncated before a root or target descendant, checking propagated read errors. |
+
+The original groups retain their per-call live checks. `batches` and `instances`
+also use an unobserved insertion operation that still copies into the model
+and checks return codes and caller buffers. Complete live observations occur
+at explicit boundaries before persistence. Context switches transfer test
+resource ownership without closing either tree; teardown owns both contexts
+if an assertion aborts the active one.
 
 The harness snapshots both caller buffers around every insertion attempt and
 checks they were not modified. It deliberately seeds `bptr_errno` with stale
@@ -116,6 +126,16 @@ their expected failures. The minimum-cache success scenarios avoid assuming
 that a cache of two can support arbitrary split cascades.
 Reacquiring cache slots after a deliberately blocked search is a supplementary
 reference-lifecycle check, rather than a generic post-error usability guarantee.
+Failure injection and fixtures containing deleted/free blocks are deferred;
+the existing deterministic resource-error probes remain in place.
+
+`src/sampling.c` selects paths from the original fixture specification without
+reading library nodes. It chooses first/last realizable representatives for
+every pair of child indices at distinct levels, adds sparse-override anchors,
+and probes beginning/interior/end gaps within the selected leaves. One-key
+leaves collapse equivalent roles. These are input coverage choices; final
+verification still permits any legal split distribution. `check-sampling`
+independently checks pairwise coverage, sparse anchors, and output bounds.
 
 ## Failure evidence and checker checks
 

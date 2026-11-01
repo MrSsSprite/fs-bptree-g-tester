@@ -3,6 +3,7 @@
 #include "harness.h"
 
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,39 @@ static uint_fast64_t saved_count;
 static bptr_node_t saved_leaf;
 static unsigned char saved_value;
 static _Bool persisted_mutation;
+
+static void trace(const char *event, struct bptr *tree, int status)
+{
+   static struct bptr *observed;
+   const char *path = getenv("INSERT_CHECK_TRACE");
+   if (path == NULL) return;
+   if (!strcmp(event, "observe") && observed == tree) return;
+   observed = !strcmp(event, "observe") ? tree : NULL;
+   FILE *out = fopen(path, "a");
+   if (out == NULL) exit(97);
+   fprintf(out, "{\"event\":\"%s\",\"case\":\"%s\",\"tree\":\"%" PRIxPTR
+                "\",\"key_size\":%u,\"value_size\":%u,\"node_size\":%u,"
+                "\"cache\":%" PRIu64 ",\"status\":%d}\n",
+           event, insert_state.name, (uintptr_t)tree,
+           (unsigned)insert_state.config.layout.key_size,
+           (unsigned)insert_state.config.layout.value_size,
+           insert_state.config.layout.node_size, insert_state.config.cache, status);
+   if (fclose(out)) exit(97);
+}
+
+struct bptr_node *checked_bptr_node_fetch(struct bptr *tree, bptr_node_t index)
+{
+   trace("observe", tree, 0);
+   return bptr_node_fetch(tree, index);
+}
+
+struct bptr *checked_bptr_load(const char *path, uint64_t cache,
+                              int (*compare)(const void *, const void *))
+{
+   struct bptr *tree = bptr_load(path, cache, compare);
+   trace("load", tree, 0);
+   return tree;
+}
 
 static _Bool mode_is(const char *name)
 {
@@ -57,11 +91,15 @@ static struct bptr_node *first_leaf(struct bptr *tree)
 
 int checked_bptr_insert(struct bptr *tree, const void *key, const void *value)
 {
+   trace("insert", tree, 0);
    if (mode_is("success-noop")) return BPTR_E_SUCCESS;
    int status = bptr_insert(tree, key, value);
+   trace("return", tree, status);
    if (mode_is("errno-zero")) bptr_errno = 0;
    if (mode_is("errno-stale")) bptr_errno = 0x715;
    if (mode_is("wrong-return") && status == BPTR_E_SUCCESS) return BPTR_E_TODO;
+   if (mode_is("instance-return") && insert_state.config.layout.key_size == 3 &&
+       status == BPTR_E_SUCCESS) return BPTR_E_TODO;
    if (mode_is("duplicate-success") && status == BPTR_E_KEY_EXIST)
       return BPTR_E_SUCCESS;
    if (status != BPTR_E_SUCCESS) return status;
@@ -153,6 +191,7 @@ static void corrupt_persisted_value(const char *path)
 
 int checked_bptr_unload(struct bptr *tree)
 {
+   trace("close", tree, 0);
    if (pending_tree == tree)
     {
       if (mode_is("live-count")) tree->record_cnt = saved_count;

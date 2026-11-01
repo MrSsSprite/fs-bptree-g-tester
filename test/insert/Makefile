@@ -5,12 +5,13 @@ TARGET := $(BIN_DIR)/$(TARGET_NAME)
 UNIT_OBJ_DIR := $(OBJ_DIR)/$(TARGET_NAME)
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src -Isrc -D_POSIX_C_SOURCE=200809L
 UNIT_FLAGS := -std=c99 -Werror
-UNIT_SRCS := main.c harness.c oracle.c scenarios.c extended.c failures.c
+UNIT_SRCS := main.c harness.c oracle.c scenarios.c extended.c sampling.c failures.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(UNIT_SRCS:.c=.o))
 IMAGE_OBJ := $(UNIT_OBJ_DIR)/common/temp_image.o
 ORACLE_CHECK := $(UNIT_OBJ_DIR)/checks/oracle
+SAMPLING_CHECK := $(UNIT_OBJ_DIR)/checks/sampling
 
-.PHONY: all check check-harness check-oracle clean
+.PHONY: all check check-harness check-oracle check-sampling clean
 all: $(TARGET)
 
 $(TARGET): $(UNIT_OBJS) $(IMAGE_OBJ) $(PREREQ_OBJS)
@@ -32,7 +33,14 @@ $(ORACLE_CHECK): checks/oracle.c src/oracle.c src/oracle.h
 check-oracle: $(ORACLE_CHECK)
 	$(ORACLE_CHECK)
 
-check-harness: all check-oracle
+$(SAMPLING_CHECK): checks/sampling.c src/sampling.c src/sampling.h $(IMAGE_OBJ)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) checks/sampling.c src/sampling.c $(IMAGE_OBJ) -o $@
+
+check-sampling: $(SAMPLING_CHECK)
+	$(SAMPLING_CHECK)
+
+check-harness: all check-oracle check-sampling
 	CC='$(CC)' python3 checks/integration.py
 
 check: check-harness

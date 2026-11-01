@@ -38,6 +38,12 @@ void insert_create(void);
 void insert_seed_record(const void *key, const void *value);
 void insert_generate(const struct temp_image_shape *shape);
 void insert_apply(const void *key, const void *value);
+/* Update the independent model/check return and input bytes, without reading
+ * the tree. The caller chooses a later live/persistence observation boundary. */
+void insert_apply_unobserved(const void *key, const void *value);
+/* Two independently owned cases can remain open across context switches.
+ * Teardown owns both contexts even when Unity aborts the active scenario. */
+void insert_select(unsigned context);
 void insert_expect_error(const void *key, const void *value, int expected,
                          const char *phase);
 void insert_check_live(void);
