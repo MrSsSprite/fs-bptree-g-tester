@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CASE_COUNT = 11
+CASE_COUNT = 12
 
 
 def replace_once(source, old, new):
@@ -39,6 +39,7 @@ def run(binary, directory, failed_case=None, other_failures=False):
     else:
         assert result.stdout.count("\tLeaf layout (") == 48, "incomplete leaf layout matrix"
         assert result.stdout.count("\tBranch layout (") == 48, "incomplete branch layout matrix"
+        assert result.stdout.count("\tFull recovery (") == 12, "incomplete full-cache recovery matrix"
     assert not result.stderr, result.stderr
     return result
 
@@ -120,6 +121,43 @@ def layout_mutants(directory):
     for name, new in changes:
         mutant = source[:start] + replace_once(segment, anchor, new) + source[end:]
         yield build(directory, name, {relative: mutant}), "test_cache_branch_layouts"
+    relative = "core/src/bptr_core.c"
+    source = (ROOT / relative).read_text()
+    anchor = "   /* Node must be large enough to at least contain"
+    mutant = replace_once(source, anchor, "   if (node_size == 128) node_size = 512;\n\n" + anchor)
+    yield build(directory, "layout-node-size-ignored", {relative: mutant}), "test_cache_leaf_layouts"
+
+
+def recovery_mutants(directory):
+    relative = "core/src/bptr_node.c"
+    source = (ROOT / relative).read_text()
+    anchor = "                  if (bptr_node_vacate(self, file_slot))"
+    mutant = replace_once(source, anchor, "                  if (0)")
+    yield build(directory, "recovery-reservation-not-vacated", {relative: mutant})
+    anchor = "   if (self->free_list.cnt)"
+    mutant = replace_once(source, anchor, "   if (0)")
+    yield build(directory, "recovery-free-slot-not-reused", {relative: mutant})
+
+    relative = "core/src/bptr_cache.c"
+    source = (ROOT / relative).read_text()
+    mutant = replace_once(source, "struct bptr_cache\n{", "struct bptr_cache\n{\n   _Bool full_failed;")
+    mutant = replace_once(mutant, "   cache->pool_sz = 0;",
+                           "   cache->pool_sz = 0;\n   cache->full_failed = 0;")
+    anchor = "EVICT_ERR:      _set_errno(BPTR_E_CACHE_FULL);"
+    assert mutant.count(anchor) == 2
+    mutant = mutant.replace(anchor, "EVICT_ERR:      cache->full_failed = 1; _set_errno(BPTR_E_CACHE_FULL);")
+    anchor = "   // Cache MISS\n"
+    mutant = replace_once(mutant, anchor, anchor +
+                           "   if (cache->full_failed) { bptr_errno = BPTR_E_CACHE_FULL; return NULL; }\n")
+    yield build(directory, "recovery-sticky-full-state", {relative: mutant})
+
+    anchor = "      if (bptr_errno) goto EVICT_ERR;"
+    assert source.count(anchor) == 2
+    mutant = source.replace(anchor, "      if (bptr_errno)\n       {\n"
+                            "         for (uint64_t i = 0; i < cache->pool_cap; i++)\n"
+                            "            if (GET_POOL_EN(cache, i)->refcnt >= 2) GET_POOL_EN(cache, i)->refcnt++;\n"
+                            "         goto EVICT_ERR;\n       }")
+    yield build(directory, "recovery-leaks-pinned-references", {relative: mutant})
 
 
 def build(directory, name, sources):
@@ -252,6 +290,10 @@ def main():
             print("PASS: detected " + mutant.name)
         for mutant, case in layout_mutants(directory):
             run(mutant, work, case, other_failures=True)
+            assert snapshot(work) == before, mutant.name + " leaked or changed fixtures"
+            print("PASS: detected " + mutant.name)
+        for mutant in recovery_mutants(directory):
+            run(mutant, work, "test_cache_full_recovery", other_failures=True)
             assert snapshot(work) == before, mutant.name + " leaked or changed fixtures"
             print("PASS: detected " + mutant.name)
         run(binary, work)

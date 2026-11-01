@@ -9,6 +9,7 @@ fetch eviction, poison the reused buffer, and verify every key/value byte and
 metadata field after disk reload and a cold reopen. The other pinned node
 must also remain intact, so these layouts exercise pool storage rather than
 only initialization. Fixtures are independent node blocks, without traversal.
+The requested geometry must also be preserved at creation and each reopen.
 
 `test_cache_branch_layouts` runs the same 48 configurations with a full branch
 node and leaf neighbors. Every separator key and all `key_count + 1` child
@@ -31,6 +32,15 @@ fails for lack of space; cached hits must still succeed. Churn of the other
 slot preserves the retained alias and its dirty payload. Only the final release
 may let that slot be reused, after which both nodes must reload correctly.
 Both layouts and both pressure paths run all eight scenarios.
+
+`test_cache_full_recovery` runs 12 scenarios across both layouts, three node
+sizes and both failure paths. Three failed attempts with a fully pinned cache
+must preserve the cached payloads, hits and tree metadata. A failed fetch uses
+a valid disk-only node and leaves the file unchanged. A failed allocation may
+reserve one block, but must put it on the free list and reuse it on subsequent
+attempts. After one release the same operation must succeed without reopening,
+reuse the expected pool/file slot, preserve the other pin and permit both slots
+to keep working. File size and free-list checks catch reservation leaks.
 
 Each expected-error probe clears `bptr_errno` before calling the library.
 In particular, capacity 1 cannot inherit capacity 0's `BPTR_E_FN_INPUT`;
@@ -71,7 +81,7 @@ Build with `make clean && make cache`, then run `./bin/cache` from the worktree
 root. Each run creates a private directory under `bptr_files/` and keeps every
 fixture inside it, so concurrent cache runs and caller-prepared images do not
 interfere. Unity teardown unloads and removes owned fixtures even when an
-assertion aborts a case. All eleven cases remove their private directory on exit;
+assertion aborts a case. All twelve cases remove their private directory on exit;
 cleanup errors make the run fail.
 
 `make -C test/cache check` checks repeat and concurrent runs with existing
@@ -88,3 +98,5 @@ Layout mutants drop the last value byte in small nodes or the last key byte
 in large nodes; the full-payload layout case must reject each.
 Branch mutants omit the last child, swap children or truncate normal pointers
 to 32 bits; the branch layout case must reject each.
+Recovery mutants omit allocation rollback or free-list reuse, retain a failed
+full-cache state or leak pins during failure; each must fail the recovery case.

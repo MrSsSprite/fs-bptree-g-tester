@@ -7,6 +7,7 @@
 #include "bptr_node.h"
 #include "bptr_cache.h"
 #include <string.h>
+#include <sys/stat.h>
 /*--------------------------- Private Includes END ---------------------------*/
 
 
@@ -33,10 +34,10 @@ static struct bptr_node *policy_new_leaf(struct bptr *tree)
 
 
 /** Three independent disk blocks allow pressure in an initially empty cache. */
-static struct bptr *policy_prepare(_Bool is_lite)
+static struct bptr *policy_prepare(_Bool is_lite, uint32_t node_size)
 {
    struct bptr_temp template =
-    { "cache_policy.bptr", is_lite, BPTR_NODE_BYTE_DEFAULT,
+    { "cache_policy.bptr", is_lite, node_size,
       sizeof(uint32_t), sizeof(uint32_t), 2, policy_compare };
    struct bptr *tree = cache_fixture_create(&template);
 
@@ -88,6 +89,26 @@ static void policy_assert_full(struct bptr *tree, bptr_node_t idx)
    TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_CACHE_FULL, bptr_errno,
                                  "cache miss did not report pinned capacity");
 }
+
+
+static void policy_assert_hit(struct bptr *tree, struct bptr_node *expected,
+                               bptr_node_t idx)
+{
+   struct bptr_node *hit = bptr_node_fetch(tree, idx);
+   TEST_ASSERT_EQUAL_PTR_MESSAGE(expected, hit, "failed operation displaced a pinned node");
+   policy_assert_node(hit, idx, 1);
+   bptr_node_unload(tree, hit);
+}
+
+
+static uint64_t policy_file_size(struct bptr *tree)
+{
+   struct stat info;
+   TEST_ASSERT_EQUAL_INT_MESSAGE(0, fstat(fileno(tree->file), &info),
+                                 "cannot inspect recovery fixture size");
+   TEST_ASSERT_TRUE(info.st_size >= 0);
+   return (uint64_t)info.st_size;
+}
 /*-------------------------- Private Functions END ---------------------------*/
 
 
@@ -99,7 +120,7 @@ void test_cache_fifo_eviction(void)
          for (size_t reverse = 0; reverse < 2; reverse++)
             for (unsigned int refresh = 0; refresh < 2; refresh++)
              {
-               struct bptr *tree = policy_prepare((_Bool)lite);
+               struct bptr *tree = policy_prepare((_Bool)lite, BPTR_NODE_BYTE_DEFAULT);
                struct bptr_node *nodes[2], *replacement, *survivor, *reloaded;
                size_t first = reverse, last = 1 - reverse;
                size_t victim = refresh ? last : first;
@@ -153,7 +174,7 @@ void test_cache_reference_counting(void)
       for (unsigned int allocate = 0; allocate < 2; allocate++)
          for (size_t count = 2; count <= 3; count++)
           {
-            struct bptr *tree = policy_prepare((_Bool)lite);
+            struct bptr *tree = policy_prepare((_Bool)lite, BPTR_NODE_BYTE_DEFAULT);
             struct bptr_node *aliases[3], *other, *replacement, *hit, *reloaded;
 
             printf("\tReferences (%s, %s, %zu aliases)...\n",
@@ -209,6 +230,96 @@ void test_cache_reference_counting(void)
             bptr_node_unload(tree, replacement);
             TEST_ASSERT_EQUAL_INT_MESSAGE(0, cache_fixture_discard(),
                                           "cannot clean reference-count fixture");
+          }
+}
+
+
+void test_cache_full_recovery(void)
+{
+   const uint32_t sizes[] = { 128, BPTR_NODE_BYTE_DEFAULT, 2048 };
+
+   for (unsigned int lite = 0; lite < 2; lite++)
+      for (size_t size = 0; size < sizeof sizes / sizeof *sizes; size++)
+         for (unsigned int allocate = 0; allocate < 2; allocate++)
+          {
+            struct bptr *tree = policy_prepare((_Bool)lite, sizes[size]);
+            struct bptr_node *first, *second, *replacement, *reloaded, *hit;
+            bptr_node_t root = tree->root_idx;
+            uint_fast32_t height = tree->height;
+            uint64_t node_count = tree->node_cnt, record_count = tree->record_cnt;
+            uint64_t initial_size = policy_file_size(tree);
+
+            printf("\tFull recovery (%s, node=%u, %s)...\n",
+                   lite ? "lite" : "normal", sizes[size], allocate ? "allocate" : "fetch");
+            TEST_ASSERT_EQUAL_UINT64((uint64_t)4 * sizes[size], initial_size);
+            TEST_ASSERT_EQUAL_UINT64(0, tree->free_list.cnt);
+            first = bptr_node_fetch(tree, 1);
+            second = bptr_node_fetch(tree, 2);
+            TEST_ASSERT_NOT_NULL(first);
+            TEST_ASSERT_NOT_NULL(second);
+            policy_mark(first);
+            policy_mark(second);
+
+            for (unsigned int attempt = 0; attempt < 3; attempt++)
+             {
+               bptr_errno = BPTR_E_SUCCESS;
+               replacement = allocate ? bptr_node_new(tree, 0) : bptr_node_fetch(tree, 3);
+               TEST_ASSERT_NULL_MESSAGE(replacement, "full pinned cache unexpectedly succeeded");
+               TEST_ASSERT_EQUAL_INT(BPTR_E_CACHE_FULL, bptr_errno);
+               TEST_ASSERT_EQUAL_UINT64(root, tree->root_idx);
+               TEST_ASSERT_EQUAL_UINT32(height, tree->height);
+               TEST_ASSERT_EQUAL_UINT64(node_count, tree->node_cnt);
+               TEST_ASSERT_EQUAL_UINT64(record_count, tree->record_cnt);
+               TEST_ASSERT_EQUAL_UINT64(allocate ? 1 : 0, tree->free_list.cnt);
+               TEST_ASSERT_EQUAL_UINT64(allocate ? 4 : 0, tree->free_list.head);
+               TEST_ASSERT_EQUAL_UINT64_MESSAGE(initial_size + (allocate ? sizes[size] : 0),
+                                                policy_file_size(tree),
+                                                "repeated failure leaked a file reservation");
+               policy_assert_hit(tree, first, 1);
+               policy_assert_hit(tree, second, 2);
+             }
+
+            /* Retry without reopening: only the released slot may be reused. */
+            bptr_node_unload(tree, first);
+            replacement = allocate ? bptr_node_new(tree, 0) : bptr_node_fetch(tree, 3);
+            TEST_ASSERT_NOT_NULL_MESSAGE(replacement, "cache did not recover after release");
+            TEST_ASSERT_EQUAL_PTR(first, replacement);
+            TEST_ASSERT_EQUAL_UINT64_MESSAGE(allocate ? 4 : 3, replacement->node_idx,
+                                             "recovery did not reuse the reserved file slot");
+            TEST_ASSERT_EQUAL_UINT64(0, tree->free_list.cnt);
+            TEST_ASSERT_EQUAL_UINT64(0, tree->free_list.head);
+            TEST_ASSERT_EQUAL_UINT64(initial_size + (allocate ? sizes[size] : 0),
+                                     policy_file_size(tree));
+            TEST_ASSERT_EQUAL_UINT32(height + allocate, tree->height);
+            if (allocate)
+             {
+               uint64_t child = 0;
+               TEST_ASSERT_EQUAL_UINT16(height, replacement->level);
+               TEST_ASSERT_FALSE(replacement->is_leaf);
+               replacement->prev = replacement->next = 0;
+               replacement->checksum = 0;
+               memcpy(replacement->vals, &child, lite ? 4 : 8);
+             }
+            policy_assert_hit(tree, second, 2);
+            bptr_node_unload(tree, replacement);
+            reloaded = bptr_node_fetch(tree, 1);
+            TEST_ASSERT_EQUAL_PTR(replacement, reloaded);
+            policy_assert_node(reloaded, 1, 0);
+            policy_assert_full(tree, 3);
+            bptr_node_unload(tree, reloaded);
+            bptr_node_unload(tree, second);
+
+            /* Both slots must still support independent pinned residents. */
+            hit = bptr_node_fetch(tree, 3);
+            TEST_ASSERT_NOT_NULL(hit);
+            policy_mark(hit);
+            reloaded = bptr_node_fetch(tree, 1);
+            policy_assert_node(reloaded, 1, 0);
+            policy_assert_node(hit, 3, 1);
+            bptr_node_unload(tree, reloaded);
+            bptr_node_unload(tree, hit);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, cache_fixture_discard(),
+                                          "cannot clean cache-full recovery fixture");
           }
 }
 /*--------------------------- Public Functions END ---------------------------*/

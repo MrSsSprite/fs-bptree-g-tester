@@ -22,6 +22,16 @@ static int layout_compare(const void *lhs, const void *rhs)
 { return memcmp(lhs, rhs, compare_size); }
 
 
+static void layout_assert_geometry(struct bptr *tree, _Bool is_lite,
+                                    uint32_t node_size, uint16_t key_size, uint16_t value_size)
+{
+   TEST_ASSERT_EQUAL_INT(is_lite, tree->is_lite);
+   TEST_ASSERT_EQUAL_UINT32(node_size, tree->node_size);
+   TEST_ASSERT_EQUAL_UINT16(key_size, tree->key_size);
+   TEST_ASSERT_EQUAL_UINT16(value_size, tree->value_size);
+}
+
+
 static unsigned char layout_byte(unsigned int tag, bptr_node_t idx,
                                  size_t record, size_t byte, unsigned int field)
 { return (unsigned char)(tag + idx * 13 + record * 17 + byte * 29 + field * 101); }
@@ -152,6 +162,7 @@ static struct bptr *layout_prepare(_Bool is_lite, uint32_t node_size,
    struct bptr_temp template =
     { "cache_layouts.bptr", is_lite, node_size, key_size, value_size, 2, layout_compare };
    struct bptr *tree = cache_fixture_create(&template);
+   layout_assert_geometry(tree, is_lite, node_size, key_size, value_size);
 
    /* The branch case mixes a full branch block with full leaf neighbors. */
    for (bptr_node_t idx = 1; idx <= 3; idx++)
@@ -163,7 +174,9 @@ static struct bptr *layout_prepare(_Bool is_lite, uint32_t node_size,
       bptr_node_unload(tree, node);
     }
    TEST_ASSERT_EQUAL_INT(BPTR_E_SUCCESS, cache_fixture_unload());
-   return cache_fixture_load(2, layout_compare);
+   tree = cache_fixture_load(2, layout_compare);
+   layout_assert_geometry(tree, is_lite, node_size, key_size, value_size);
+   return tree;
 }
 
 
@@ -213,6 +226,7 @@ static void layout_run(_Bool is_lite, uint32_t node_size, uint16_t key_size,
 
    TEST_ASSERT_EQUAL_INT(BPTR_E_SUCCESS, cache_fixture_unload());
    tree = cache_fixture_load(2, layout_compare);
+   layout_assert_geometry(tree, is_lite, node_size, key_size, value_size);
    reloaded = bptr_node_fetch(tree, 1);
    layout_assert(tree, reloaded, 1, 0xA1, 0, branch);
    bptr_node_unload(tree, reloaded);
