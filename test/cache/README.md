@@ -2,6 +2,14 @@
 This unit tests the node cache mechanism — pool allocation, hash table lookup,
 reference counting, FIFO eviction, dirty-node flush, and cache-full handling.
 
+`test_cache_leaf_layouts` exercises 128-, 512- and 2048-byte nodes, both
+pointer layouts, and key/value byte sizes 4/4, 8/4, 4/8 and 8/16. All 48
+scenarios fill every leaf record, check dirty cache hits, force allocation or
+fetch eviction, poison the reused buffer, and verify every key/value byte and
+metadata field after disk reload and a cold reopen. The other pinned node
+must also remain intact, so these layouts exercise pool storage rather than
+only initialization. Fixtures are independent node blocks, without traversal.
+
 `test_cache_fifo_eviction` releases two cached nodes in both orders, with an
 optional cache hit and final release that moves the oldest entry to the tail.
 Both allocation and fetch pressure must reuse the oldest released node's slot.
@@ -55,7 +63,7 @@ Build with `make clean && make cache`, then run `./bin/cache` from the worktree
 root. Each run creates a private directory under `bptr_files/` and keeps every
 fixture inside it, so concurrent cache runs and caller-prepared images do not
 interfere. Unity teardown unloads and removes owned fixtures even when an
-assertion aborts a case. All nine cases remove their private directory on exit;
+assertion aborts a case. All ten cases remove their private directory on exit;
 cleanup errors make the run fail.
 
 `make -C test/cache check` checks repeat and concurrent runs with existing
@@ -68,3 +76,5 @@ Alias mutants omit or double active-hit increments and either drop all aliases
 on release or leak a reference; the retained-reference case must reject each.
 Error mutants return NULL without setting an error for capacities 0 and 1 or
 the cache-full probe; each must fail its own error-code assertion.
+Layout mutants drop the last value byte in small nodes or the last key byte
+in large nodes; the full-payload layout case must reject each.

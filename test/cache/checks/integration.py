@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CASE_COUNT = 9
+CASE_COUNT = 10
 
 
 def replace_once(source, old, new):
@@ -36,6 +36,8 @@ def run(binary, directory, failed_case=None, other_failures=False):
     assert f"{CASE_COUNT} Tests {failures} Failures" in result.stdout, result.stdout
     if failed_case:
         assert f":{failed_case}:FAIL:" in result.stdout, result.stdout
+    else:
+        assert result.stdout.count("\tLeaf layout (") == 48, "incomplete leaf layout matrix"
     assert not result.stderr, result.stderr
     return result
 
@@ -80,6 +82,25 @@ def error_mutants(directory):
     anchor = "   if (node_idx == 0) { bptr_errno = BPTR_E_FN_INPUT; return NULL; }"
     mutant = replace_once(source, anchor, "   if (node_idx == 999) return NULL;\n" + anchor)
     yield build(directory, "errno-cache-full-omitted", {relative: mutant})
+
+
+def layout_mutants(directory):
+    relative = "core/src/bptr_node.c"
+    source = (ROOT / relative).read_text()
+    start = source.index("void bptr_node_marshal(struct bptr *self, struct bptr_node *node)\n{")
+    end = source.index("void bptr_node_unmarshal(", start)
+    segment = source[start:end]
+    changes = [
+        ("layout-small-value-tail", "   iter_write(buf_it, node->vals, _node_val_arr_size(self, node));",
+         "   iter_write(buf_it, node->vals, _node_val_arr_size(self, node) -\n"
+         "      (self->node_size == 128 && node->is_leaf && node->key_count > 0));"),
+        ("layout-large-key-tail", "             self->key_size * node->key_count);",
+         "             self->key_size * node->key_count -\n"
+         "             (self->node_size == 2048 && node->is_leaf && node->key_count > 0));"),
+    ]
+    for name, old, new in changes:
+        mutant = source[:start] + replace_once(segment, old, new) + source[end:]
+        yield build(directory, name, {relative: mutant}), "test_cache_leaf_layouts"
 
 
 def build(directory, name, sources):
@@ -144,6 +165,8 @@ def cleanup_mutants(directory):
          "\n      bptr = cache_fixture_create(&template);", "bptr"),
         ("policy", "test/cache/src/policy.c", "test_cache_fifo_eviction",
          "   struct bptr *tree = cache_fixture_create(&template);", "tree"),
+        ("layout", "test/cache/src/layouts.c", "test_cache_leaf_layouts",
+         "   struct bptr *tree = cache_fixture_create(&template);", "tree"),
         ("collision", "test/cache/src/collisions.c", "test_cache_hash_collisions",
          '   TEST_ASSERT_NOT_NULL_MESSAGE(collision_tree, "cannot reopen collision fixture");',
          "collision_tree"),
@@ -206,6 +229,10 @@ def main():
             print("PASS: detected " + mutant.name)
         for mutant in error_mutants(directory):
             run(mutant, work, "test_cache_capacity_boundaries")
+            assert snapshot(work) == before, mutant.name + " leaked or changed fixtures"
+            print("PASS: detected " + mutant.name)
+        for mutant, case in layout_mutants(directory):
+            run(mutant, work, case, other_failures=True)
             assert snapshot(work) == before, mutant.name + " leaked or changed fixtures"
             print("PASS: detected " + mutant.name)
         run(binary, work)
