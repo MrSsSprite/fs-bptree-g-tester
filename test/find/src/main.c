@@ -1,12 +1,13 @@
 /*----------------------------- Private Includes -----------------------------*/
 #include "find.h"
+#include "values.h"
 #include "unity.h"
 #include <stdio.h>
 #include <stdlib.h>
 /*--------------------------- Private Includes END ---------------------------*/
 
 void setUp(void) { }
-void tearDown(void) { find_cleanup(); }
+void tearDown(void) { find_values_cleanup(); find_cleanup(); }
 
 /*----------------------------------- MAIN -----------------------------------*/
 int main(int argc, char *argv[])
@@ -41,8 +42,14 @@ int main(int argc, char *argv[])
     }
 
    templates = templates_get(&count);
+   if (find_values_prepare() != 0)
+    {
+      templates_cleanup();
+      return EXIT_FAILURE;
+    }
    UNITY_BEGIN();
    RUN_TEST(test_find_empty);
+   RUN_TEST(test_find_values);
    for (size_t i = 0; i < count; i++)
     {
       find_template = &templates[i];
@@ -53,6 +60,7 @@ int main(int argc, char *argv[])
       RUN_TEST(test_find_io_failures);
     }
    status = UNITY_END();
+   find_values_cleanup();
    templates_cleanup();
    return status;
 }

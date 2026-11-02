@@ -36,6 +36,19 @@ Calls start with stale `bptr_errno`. Success need not clear it. Single-leaf
 misses must preserve it, while successful cache eviction in a taller tree may
 clear it; the return code determines whether the key exists.
 
+An additional case covers ten independently generated value profiles: key/value
+widths `1/1`, `3/7`, `7/3`, `8/513`, and `257/17`, each in both pointer layouts.
+These check every byte with unaligned inputs/outputs, NUL/`ff` value bytes,
+prefix-based equality for byte-distinct queries, descending ordering, non-unit
+comparator results, repeated calls and reloads. The core-free `temp_image`
+utility prepares these fixtures before Unity starts and independently verifies
+their contents after each pass. Failed profiles are retained under
+`bptr_files/temp/find-values/run-XXXXXX/`.
+
+A successful run over `N` templates reports `2 + 5*N` Unity tests, zero
+failures and zero ignored. The ten value profiles execute 2,220 queries in
+addition to the lattice and empty-tree queries.
+
 The template loader and quiet tool runner are compiled from `test/search/src/`;
 the shared progress helper supplies terminal updates and concise log verdicts.
 Each case uses its own `bptr_files/temp/find/run-XXXXXX/instance.bptr`. The unit

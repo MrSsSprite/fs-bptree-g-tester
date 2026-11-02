@@ -7,9 +7,9 @@ UNIT_OBJ_DIR := $(OBJ_DIR)/$(TARGET_NAME)
 SUPPORT_DIR := ../search/src
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src -I$(SUPPORT_DIR) -Isrc -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE=1
 UNIT_FLAGS := -std=c99 -Werror
-SRCS := main.c find.c failures.c
+SRCS := main.c find.c failures.c values.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(SRCS:.c=.o))
-SUPPORT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/common/,templates.o tools.o temp_shape.o)
+SUPPORT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/common/,templates.o tools.o temp_shape.o temp_image.o)
 
 .PHONY: all clean
 all: $(TARGET)
@@ -27,6 +27,10 @@ $(UNIT_OBJ_DIR)/common/%.o: $(SUPPORT_DIR)/%.c $(wildcard $(SUPPORT_DIR)/*.h) $(
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
 
 $(UNIT_OBJ_DIR)/common/temp_shape.o: ../../utils/temp/src/temp_shape.c $(wildcard ../../utils/temp/src/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
+
+$(UNIT_OBJ_DIR)/common/temp_image.o: ../../utils/temp/src/temp_image.c $(wildcard ../../utils/temp/src/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
 
