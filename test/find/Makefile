@@ -11,7 +11,7 @@ SRCS := main.c find.c failures.c values.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(SRCS:.c=.o))
 SUPPORT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/common/,templates.o tools.o temp_shape.o temp_image.o)
 
-.PHONY: all clean
+.PHONY: all check clean
 all: $(TARGET)
 
 $(TARGET): $(UNIT_OBJS) $(SUPPORT_OBJS) $(PREREQ_OBJS)
@@ -33,6 +33,10 @@ $(UNIT_OBJ_DIR)/common/temp_shape.o: ../../utils/temp/src/temp_shape.c $(wildcar
 $(UNIT_OBJ_DIR)/common/temp_image.o: ../../utils/temp/src/temp_image.c $(wildcard ../../utils/temp/src/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
+
+check: all
+	$(MAKE) -C $(ROOT_DIR)/utils/temp
+	CC='$(CC)' python3 checks/integration.py
 
 clean:
 	rm -rf $(UNIT_OBJ_DIR) $(TARGET)

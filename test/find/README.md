@@ -11,6 +11,7 @@ make find temp
 ./bin/temp_gen --dir .cache/find-inputs 2 -11 16
 ./bin/temp_gen --dir .cache/find-inputs 3 -11 16
 ./bin/find .cache/find-inputs
+make -C test/find check
 ```
 
 Always clean after a branch, submodule or core-header change. Shared core
@@ -60,3 +61,20 @@ failed image with its path on stderr.
 Without an argument the unit scans `bptr_files/temp/full/`. As with `node_split`,
 an empty or missing directory warns and exits zero without running any tests;
 check the Unity summary. Malformed `.bptr` names fail before cases start.
+
+`make -C test/find check` runs the isolated integration driver with real tools.
+Its 22-template matrix includes both pointer widths, default-size heights 1–3,
+compact trees through height 8, asymmetric occupancy, one-key roots/leaves,
+intervals 1/2/16 and the inclusive doubled-value limits. It independently
+decodes persisted leaves to check query totals, hashes caller inputs, and
+checks copy/verify/remove ordering. Default/missing/empty directories, malformed
+names, absent tools, and injected initial/final verifier failures are covered.
+
+A test-owned replacement of `bptr_find` checks that the unit rejects wrong
+values/statuses, a one-byte output overrun, output writes on failure, miss errno
+changes, and retained hit/miss references. The unchanged core is compiled with
+its public symbol renamed for these checks; no tracked source is modified.
+
+The unit does not pass NULL pointers or undersized buffers: those inputs have
+no defined recoverable-error contract. It exercises real cache and read errors;
+allocation and write failures are outside this lookup unit.
