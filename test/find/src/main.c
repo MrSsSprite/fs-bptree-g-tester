@@ -48,6 +48,9 @@ int main(int argc, char *argv[])
       find_template = &templates[i];
       RUN_TEST(test_find_hits);
       RUN_TEST(test_find_misses);
+      RUN_TEST(test_find_release);
+      RUN_TEST(test_find_cache_failures);
+      RUN_TEST(test_find_io_failures);
     }
    status = UNITY_END();
    templates_cleanup();

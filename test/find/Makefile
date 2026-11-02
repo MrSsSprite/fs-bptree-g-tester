@@ -7,7 +7,7 @@ UNIT_OBJ_DIR := $(OBJ_DIR)/$(TARGET_NAME)
 SUPPORT_DIR := ../search/src
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src -I$(SUPPORT_DIR) -Isrc -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE=1
 UNIT_FLAGS := -std=c99 -Werror
-SRCS := main.c find.c
+SRCS := main.c find.c failures.c
 UNIT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/src/,$(SRCS:.c=.o))
 SUPPORT_OBJS := $(addprefix $(UNIT_OBJ_DIR)/common/,templates.o tools.o temp_shape.o)
 

@@ -22,6 +22,14 @@ each open gap plus exterior misses. Consecutive keys have no internal gap.
 Expected values are derived from the checked template lattice, without calling
 `bptr_find_node` or reproducing its branch routing.
 
+Each template also exercises reference release after hits and misses, root and
+descendant cache exhaustion with recovery, and root/descendant read failures
+from truncated private copies. With a two-slot cache, pinning two distinct
+nodes after a query forces eviction and detects leaked references. A single
+root leaf has no distinct nodes to evict, so its release/cache summaries report
+zero such scenarios; its root-read failure still runs. Successful instances
+are verified after unload; intentionally truncated copies are discarded.
+
 Every query checks the return code, unchanged input key and output guards.
 Hits must copy the exact doubled value; failures must leave the output intact.
 Calls start with stale `bptr_errno`. Success need not clear it. Single-leaf
