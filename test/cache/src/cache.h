@@ -1,5 +1,5 @@
-#ifndef HEADER_H
-#define HEADER_H
+#ifndef CACHE_H
+#define CACHE_H
 
 /*----------------------- Public Function Declarations -----------------------*/
 void test_cache_init(void);
