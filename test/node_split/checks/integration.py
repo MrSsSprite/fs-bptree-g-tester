@@ -62,7 +62,8 @@ def read_image(path):
 
     def visit(index, path=()):
         offset = index * size
-        _, level, keys = struct.unpack_from("=HHI", data, offset)
+        flags, level, keys = struct.unpack_from("=HHI", data, offset)
+        assert flags == 1, (path, index, flags)
         values = offset + 64 + 8 * keys
         node = {"index": index, "count": keys, "level": level,
                 "keys": list(struct.unpack_from("=" + "q" * keys, data,

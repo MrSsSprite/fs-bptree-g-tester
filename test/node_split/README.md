@@ -352,7 +352,7 @@ before copying. Existing template and instance directories are left untouched.
 - height (inferred for full fixtures or explicitly supplied for custom inserted images), `root_idx`,
   the number of records and the number of nodes;
 - the leaf layer: one global chain, `prev`/`next` and `parent` of every leaf,
-  `is_leaf`, every key against the `st`/`interval` lattice, every value against
+  `flags` and `level`, every key against the `st`/`interval` lattice, every value against
   `key * 2`, and the position and value of the inserted key when there is one;
 - every internal layer: the chain from both ends, `flags`, `level`, the
   separator keys (`key[i]` is the leftmost key of the subtree of child `i + 1`)
