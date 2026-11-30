@@ -25,18 +25,22 @@ static void acquire_first(size_t leaf, unsigned int slot)
                   "ownership query %" PRId64 ": expected leaf %" PRIuFAST64
                   " index 0, got NULL (bptr_errno=%d)",
                   key, search_state.leaves[leaf].node_idx, bptr_errno);
-   search_require(result.node->is_leaf && result.is_found && result.idx == 0 &&
+   search_require(result.node->level == 0 &&
+                  result.node->flags == BPTR_NODE_FLAG_VALID &&
+                  result.is_found && result.idx == 0 &&
                   result.node->node_idx == search_state.leaves[leaf].node_idx,
                   "ownership query %" PRId64 ": expected leaf %" PRIuFAST64
                   " index 0 found 1; got leaf %" PRIuFAST64
-                  " index %" PRIu32 " found %d (is_leaf=%d)",
+                  " index %" PRIu32 " found %d (level=%" PRIu16
+                  ", flags=0x%" PRIx16 ")",
                   key, search_state.leaves[leaf].node_idx,
                   result.node->node_idx, result.idx, result.is_found,
-                  result.node->is_leaf);
+                  result.node->level, result.node->flags);
    search_require(result.node->key_count == search_state.leaves[leaf].count,
                   "ownership query %" PRId64 ": leaf key count changed", key);
    memcpy(&actual_key, result.node->keys, sizeof actual_key);
-   memcpy(&actual_value, result.node->vals, sizeof actual_value);
+   memcpy(&actual_value, bptr_leaf_vali(search_state.tree, result.node, 0),
+          sizeof actual_value);
    search_require(actual_key == key && actual_value == key * 2,
                   "ownership query %" PRId64 ": expected key/value %" PRId64
                   "/%" PRId64 ", got %" PRId64 "/%" PRId64,
@@ -148,12 +152,14 @@ void test_search_ownership(void)
          release_ref(0);
        }
    if (search_state.leaf_count > 1) scenarios++;
-   search_require(search_state.refs[1]->is_leaf &&
+   search_require(search_state.refs[1]->level == 0 &&
+                  search_state.refs[1]->flags == BPTR_NODE_FLAG_VALID &&
                   search_state.refs[1]->node_idx == search_state.leaves[0].node_idx &&
                   search_state.refs[1]->key_count == search_state.leaves[0].count,
                   "retained leaf alias changed during cache churn");
    memcpy(&held_key, search_state.refs[1]->keys, sizeof held_key);
-   memcpy(&held_value, search_state.refs[1]->vals, sizeof held_value);
+   memcpy(&held_value, bptr_leaf_vali(search_state.tree, search_state.refs[1], 0),
+          sizeof held_value);
    search_require(held_key == search_state.leaves[0].first &&
                   held_value == search_state.leaves[0].first * 2,
                   "retained leaf alias key/value changed during cache churn");
