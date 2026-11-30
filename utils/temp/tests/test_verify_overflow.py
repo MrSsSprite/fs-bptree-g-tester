@@ -47,7 +47,7 @@ class VerifierOverflow(unittest.TestCase):
 
         def node(level, keys, values, parent=0, previous=0, following=0):
             block = bytearray(size)
-            struct.pack_into("=HHII", block, 0, 1 if level else 3,
+            struct.pack_into("=HHII", block, 0, 1,
                              level, len(keys), 0)
             struct.pack_into("=" + pointer * 3, block, 12,
                              parent, following, previous)

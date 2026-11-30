@@ -81,7 +81,7 @@ def encode(document, root, free=0):
                   if node.children else [v for _, v in node.records])
         layer = layers[level]
         at = layer.index(index)
-        struct.pack_into("=HHII", block, 0, 1 if level else 3, level, len(keys), 0)
+        struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
         struct.pack_into("=" + pointer * 3, block, 12, parent,
                          layer[at + 1] if at + 1 < len(layer) else 0,
                          layer[at - 1] if at else 0)
@@ -251,7 +251,8 @@ class ManifestTests(unittest.TestCase):
                 (128 + 72 + width, pointer, 2),
                 (256 + 12, pointer, 3), (256 + 12 + width, pointer, 2),
                 (384 + 12 + 2 * width, pointer, 0), (128 + 64, "q", 999),
-                (128, "H", 3), (256, "H", 0)]:
+                (128, "H", 0), (128, "H", 3), (256, "H", 0), (256, "H", 3),
+                (256 + 2, "H", 1)]:
                 altered = bytearray(data)
                 struct.pack_into("=" + fmt, altered, offset, value)
                 cases.append(altered)

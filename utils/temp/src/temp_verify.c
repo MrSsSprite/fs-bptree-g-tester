@@ -10,6 +10,8 @@
 
 /*--------------------------- Forward Declarations ---------------------------*/
 static struct bptr_node *_fetch_checked(struct bptr *self, bptr_node_t idx);
+static int64_t _leaf_val_get(struct bptr *self, struct bptr_node *node,
+                             uint32_t idx);
 static int64_t _find_correct_key(struct bptr *self, struct bptr_node *node,
                                  uint32_t idx);
 static void _verify_parent_links(struct bptr *self, struct bptr_node *node);
@@ -96,20 +98,20 @@ void temp_verify(struct bptr *bptr,
     }
    else
     {
-      expect_record_cnt = bptr->node_bound.leaf.up - 1;
+      expect_record_cnt = bptr->node_md[1].up - 1;
       for (unsigned int level = 1; level < lay_cnt; level++)
        {
          TEST_ASSERT_LESS_OR_EQUAL_UINT64_MESSAGE(
-            UINT64_MAX / bptr->node_bound.brch.up, expect_record_cnt,
+            UINT64_MAX / bptr->node_md[0].up, expect_record_cnt,
             "expected record count overflows");
-         expect_record_cnt *= bptr->node_bound.brch.up;
+         expect_record_cnt *= bptr->node_md[0].up;
          /* Sum nodes without an unused power beyond the original tree. */
          TEST_ASSERT_LESS_OR_EQUAL_UINT64_MESSAGE(
-            (UINT64_MAX - 1u) / bptr->node_bound.brch.up, expect_node_cnt,
+            (UINT64_MAX - 1u) / bptr->node_md[0].up, expect_node_cnt,
             "expected node count overflows");
-         expect_node_cnt = expect_node_cnt * bptr->node_bound.brch.up + 1u;
+         expect_node_cnt = expect_node_cnt * bptr->node_md[0].up + 1u;
        }
-      expect_leaf_cnt = expect_record_cnt / (bptr->node_bound.leaf.up - 1u);
+      expect_leaf_cnt = expect_record_cnt / (bptr->node_md[1].up - 1u);
     }
    if (has_new_kv)
     {
@@ -152,7 +154,7 @@ void temp_verify(struct bptr *bptr,
       bptr_node_unload(bptr, par_n);
     }
    TEST_ASSERT_EQUAL_UINT64_MESSAGE(0, node->prev, "prev of leftmost leaf");
-   TEST_ASSERT_TRUE_MESSAGE(node->is_leaf, "leaf is_leaf false");
+   TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, node->level, "leaf level != 0");
    if (bptr->height > 1)
     {
       TEST_ASSERT_NOT_EQUAL_UINT64_MESSAGE(0, node->parent, "leaf parent == 0");
@@ -173,7 +175,7 @@ void temp_verify(struct bptr *bptr,
       if (has_new_kv && ((int64_t*)node->keys)[i] == key)
        {
          TEST_ASSERT_FALSE_MESSAGE(has_met_new_kv, "duplicate inserted record");
-         TEST_ASSERT_EQUAL_INT64_MESSAGE(val, ((int64_t*)node->vals)[i],
+         TEST_ASSERT_EQUAL_INT64_MESSAGE(val, _leaf_val_get(bptr, node, i),
                                          "leaf val not match");
          /* the inserted key is passed: every key from here on belongs to the
           * original `st' sequence again and must sort after it */
@@ -196,7 +198,7 @@ void temp_verify(struct bptr *bptr,
           }
          _verify_lattice_record(&st, interval, &has_lattice_record,
                                  ((int64_t*)node->keys)[i],
-                                 ((int64_t*)node->vals)[i]);
+                                 _leaf_val_get(bptr, node, i));
        }
     }
    leaf_cnt = 1;
@@ -230,7 +232,7 @@ void temp_verify(struct bptr *bptr,
       bptr_node_unload(bptr, node);
       node = next_n;
 
-      TEST_ASSERT_TRUE_MESSAGE(node->is_leaf, "leaf is_leaf false");
+      TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, node->level, "leaf level != 0");
       TEST_ASSERT_LESS_OR_EQUAL_UINT64_MESSAGE(UINT64_MAX - node->key_count,
                                                leaf_record_cnt,
                                                "leaf record count overflows");
@@ -240,7 +242,7 @@ void temp_verify(struct bptr *bptr,
          if (has_new_kv && ((int64_t*)node->keys)[i] == key)
           {
             TEST_ASSERT_FALSE_MESSAGE(has_met_new_kv, "duplicate inserted record");
-            TEST_ASSERT_EQUAL_INT64_MESSAGE(val, ((int64_t*)node->vals)[i],
+            TEST_ASSERT_EQUAL_INT64_MESSAGE(val, _leaf_val_get(bptr, node, i),
                                             "leaf val not match");
             has_met_new_kv = 1;
           }
@@ -261,7 +263,7 @@ void temp_verify(struct bptr *bptr,
              }
             _verify_lattice_record(&st, interval, &has_lattice_record,
                                     ((int64_t*)node->keys)[i],
-                                    ((int64_t*)node->vals)[i]);
+                                    _leaf_val_get(bptr, node, i));
           }
        }
       TEST_ASSERT_LESS_THAN_UINT64_MESSAGE(UINT64_MAX, leaf_cnt,
@@ -313,12 +315,11 @@ void temp_verify(struct bptr *bptr,
          TEST_ASSERT_EQUAL_UINT64_MESSAGE(ltr ? node->prev : node->next,
                                           prior_n->node_idx,
                                           "internal node chain broken");
-         TEST_ASSERT_FALSE_MESSAGE(node->is_leaf, "internal node is_leaf true");
          TEST_ASSERT_EQUAL_UINT16_MESSAGE(level, node->level,
                                           "internal node level incorrect");
          _verify_parent_links(bptr, node);
          if (!has_new_kv && !custom_shape)
-            TEST_ASSERT_EQUAL_UINT32_MESSAGE(bptr->node_bound.brch.up - 1,
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(bptr->node_md[0].up - 1,
                                              node->key_count,
                                              "internal node not full");
          TEST_ASSERT_LESS_THAN_UINT64_MESSAGE(UINT64_MAX, visited_node_cnt,
@@ -361,8 +362,8 @@ static void _verify_shape(struct bptr *self, bptr_node_t idx,
                           const struct temp_shape_node *shape, uint32_t level)
 {
    struct bptr_node *node = _fetch_checked(self, idx);
-   uint32_t full_count = (level == 0 ? self->node_bound.leaf.up :
-                                      self->node_bound.brch.up) - 1u;
+   uint32_t full_count = (level == 0 ? self->node_md[1].up :
+                                      self->node_md[0].up) - 1u;
 
    TEST_ASSERT_NOT_NULL_MESSAGE(node, "failed to fetch node for shape check");
    TEST_ASSERT_EQUAL_UINT32_MESSAGE(level, node->level,
@@ -414,7 +415,8 @@ static void _verify_parent_links(struct bptr *self, struct bptr_node *node)
                                            "internal node parent == 0");
       parent = _fetch_checked(self, node->parent);
       TEST_ASSERT_NOT_NULL_MESSAGE(parent, "failed to fetch internal node parent");
-      TEST_ASSERT_FALSE_MESSAGE(parent->is_leaf, "internal node parent is a leaf");
+      TEST_ASSERT_NOT_EQUAL_UINT16_MESSAGE(0, parent->level,
+                                           "internal node parent is a leaf");
       TEST_ASSERT_EQUAL_UINT32_MESSAGE((uint32_t)node->level + 1, parent->level,
                                        "internal node parent level incorrect");
       /* Walking the sibling chain must not accept an orphan or a branch
@@ -446,11 +448,12 @@ static void _verify_parent_links(struct bptr *self, struct bptr_node *node)
  * The loader trusts key_count, so checking an overfull node after fetching it can
  * already be too late. This verifier only reads freshly loaded file images.
  *
- * A leaf holds at most L = leaf.up - 1 records and needs ceil(L / 2) records.
- * A branch holds at most B = brch.up children and needs ceil(B / 2) children,
- * hence ceil(B / 2) - 1 keys. Derive minima from capacities independently of
- * the library's low bounds. The root of these nonempty images needs one key;
- * identify it by root_idx, never by a possibly incorrect parent pointer.
+ * A leaf holds at most L = node_md[1].up - 1 records and needs ceil(L / 2)
+ * records. A branch holds at most B = node_md[0].up children and needs
+ * ceil(B / 2) children, hence ceil(B / 2) - 1 keys. Derive minima from
+ * capacities independently of the library's low bounds. The root of these
+ * nonempty images needs one key; identify it by root_idx, never by a possibly
+ * incorrect parent pointer.
  */
 static struct bptr_node *_fetch_checked(struct bptr *self, bptr_node_t idx)
 {
@@ -466,16 +469,13 @@ static struct bptr_node *_fetch_checked(struct bptr *self, bptr_node_t idx)
    memcpy(&count, (char*)self->fbuf + 4, sizeof count);
    TEST_ASSERT_BITS_HIGH_MESSAGE(BPTR_NODE_FLAG_VALID, flags,
       level == 0 ? "leaf node flags not valid" : "internal node flags not valid");
-   if (level == 0)
-      TEST_ASSERT_BITS_HIGH_MESSAGE(BPTR_NODE_FLAG_LEAF, flags,
-                                    "leaf node flags not marked as leaf");
-   else
-      TEST_ASSERT_BITS_LOW_MESSAGE(BPTR_NODE_FLAG_LEAF, flags,
-                                   "internal node flags marked as leaf");
-   maximum = (level == 0 ? self->node_bound.leaf.up :
-                          self->node_bound.brch.up) - 1;
-   minimum = level == 0 ? self->node_bound.leaf.up / 2 :
-                         (self->node_bound.brch.up - 1) / 2;
+   TEST_ASSERT_BITS_LOW_MESSAGE((uint16_t)~BPTR_NODE_FLAG_VALID, flags,
+      level == 0 ? "leaf node flags have unknown bits"
+                 : "internal node flags have unknown bits");
+   maximum = (level == 0 ? self->node_md[1].up :
+                          self->node_md[0].up) - 1;
+   minimum = level == 0 ? self->node_md[1].up / 2 :
+                         (self->node_md[0].up - 1) / 2;
    if (idx == self->root_idx) minimum = 1;
 
    TEST_ASSERT_LESS_OR_EQUAL_UINT32_MESSAGE(maximum, count,
@@ -483,6 +483,14 @@ static struct bptr_node *_fetch_checked(struct bptr *self, bptr_node_t idx)
    TEST_ASSERT_GREATER_OR_EQUAL_UINT32_MESSAGE(minimum, count,
       level == 0 ? "leaf node underfilled" : "internal node underfilled");
    return bptr_node_fetch(self, idx);
+}
+
+static int64_t _leaf_val_get(struct bptr *self, struct bptr_node *node,
+                             uint32_t idx)
+{
+   int64_t val;
+   memcpy(&val, bptr_leaf_vali(self, node, idx), sizeof val);
+   return val;
 }
 
 static int64_t _find_correct_key(struct bptr *self, struct bptr_node *node,
@@ -496,7 +504,7 @@ static int64_t _find_correct_key(struct bptr *self, struct bptr_node *node,
    child_n = _fetch_checked(self, _node_brch_vals_get(self, node, idx + 1));
    TEST_ASSERT_NOT_NULL_MESSAGE(child_n, "failed to fetch child node");
 
-   while (!child_n->is_leaf)
+   while (child_n->level != 0)
     {
       iter_n = _fetch_checked(self, _node_brch_vals_get(self, child_n, 0));
       TEST_ASSERT_NOT_NULL_MESSAGE(iter_n, "failed to fetch descendant node");

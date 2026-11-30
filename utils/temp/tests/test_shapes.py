@@ -97,7 +97,7 @@ class Image:
             values = ([indices[id(child)] for child in node.children] if node.level
                       else [key * 2 for key in node.keys])
             block = bytearray(NODE_SIZE)
-            struct.pack_into("=HHII", block, 0, 1 if node.level else 3,
+            struct.pack_into("=HHII", block, 0, 1,
                              node.level, len(keys), 0)
             struct.pack_into("=" + self.pointer * 3, block, 12,
                              parent, following, previous)
@@ -572,7 +572,8 @@ class Shapes(unittest.TestCase):
             decoded = image.decode(data)
             first_leaf = decoded["paths"][(0, 0, 0)]["index"]
             second_branch = decoded["paths"][(0, 1)]["index"]
-            mutations = [(first_leaf * NODE_SIZE, "H", 1),
+            mutations = [(first_leaf * NODE_SIZE, "H", 0),
+                         (first_leaf * NODE_SIZE, "H", 3),
                          (first_leaf * NODE_SIZE + 12, image.pointer, 0),
                          (first_leaf * NODE_SIZE + 12 + image.pointer_size, image.pointer, 0),
                          (second_branch * NODE_SIZE + 12, image.pointer, 0),
