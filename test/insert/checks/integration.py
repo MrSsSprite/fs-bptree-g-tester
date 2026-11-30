@@ -36,7 +36,7 @@ def build_proxy(work):
     includes = [ROOT / "core", ROOT / "core/src", ROOT / "test/helper",
                 ROOT / "deps/unity/src", ROOT / "utils/temp/src", UNIT / "src"]
     compiler = shlex.split(os.environ.get("CC", "cc"))
-    flags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-g",
              "-D_POSIX_C_SOURCE=200809L", "-DBPTR_TESTING",
              *[f"-I{path}" for path in includes]]
     objects = []
@@ -162,7 +162,8 @@ def records_from_image(path):
         assert index not in visited
         visited.add(index)
         offset = index * size
-        _, level, count = struct.unpack_from("=HHI", data, offset)
+        node_flags, level, count = struct.unpack_from("=HHI", data, offset)
+        assert node_flags == 1, node_flags
         if not level:
             break
         index = struct.unpack_from("=" + pointer, data,
@@ -174,7 +175,7 @@ def records_from_image(path):
         visited.add(index)
         offset = index * size
         node_flags, level, count = struct.unpack_from("=HHI", data, offset)
-        assert node_flags & 3 == 3 and level == 0 and count > 0
+        assert node_flags == 1 and level == 0 and count > 0, (node_flags, level, count)
         keys = offset + 64
         values = keys + count * key_size
         for slot in range(count):

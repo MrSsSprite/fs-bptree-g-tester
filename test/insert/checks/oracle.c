@@ -138,20 +138,14 @@ static void model_checks(void)
    puts("insert oracle: copied model, growth, order and equivalence: PASS");
 }
 
-static void child_set(_Bool lite, size_t slot, bptr_node_t index)
+static void child_set(struct bptr *tree, size_t slot, bptr_node_t index)
 {
-   if (lite)
-    {
-      uint32_t stored = (uint32_t)index;
-      memcpy((unsigned char *)nodes[1]->vals + slot * sizeof stored,
-               &stored, sizeof stored);
-    }
+   if (tree->is_lite)
+      bptr_brch_vals(tree, nodes[1], BPTR_LITE_PTR_TYPE)[slot] =
+         (BPTR_LITE_PTR_TYPE)index;
    else
-    {
-      uint64_t stored = (uint64_t)index;
-      memcpy((unsigned char *)nodes[1]->vals + slot * sizeof stored,
-               &stored, sizeof stored);
-    }
+      bptr_brch_vals(tree, nodes[1], BPTR_NORM_PTR_TYPE)[slot] =
+         (BPTR_NORM_PTR_TYPE)index;
 }
 
 static void graph_checks(_Bool lite)
@@ -159,10 +153,12 @@ static void graph_checks(_Bool lite)
    struct bptr tree = {0};
    struct insert_model model;
    int64_t one = 1, ten = 10, eleven = 11, twenty_two = 22, zero = 0;
+   size_t alignment, brch_bytes, leaf_bytes, node_bytes, saved_off;
    tree.is_lite = lite;
    /* In either layout, capacities are two keys for branches and leaves. */
    tree.node_size = lite ? 96 : 104;
    tree.key_size = tree.value_size = 8;
+   require(_bptr_node_md_set(&tree) == 0, "initialize node metadata");
    insert_model_init(&model, 8, 8, compare_i64);
    verify(&tree, &model, NULL);
    tree.root_idx = 1;
@@ -171,25 +167,34 @@ static void graph_checks(_Bool lite)
    tree.record_cnt = 1;
    verify(&tree, &model, "record count");
    tree.record_cnt = 0;
+   saved_off = tree.node_md[1].vals_off;
+   tree.node_md[1].vals_off = 0;
+   verify(&tree, &model, "node_md");
+   tree.node_md[1].vals_off = saved_off;
 
    require(insert_model_add(&model, &ten, &twenty_two) == 0, "seed key ten");
    require(insert_model_add(&model, &one, &eleven) == 0, "seed key one");
+   alignment = _Alignof(struct bptr_node);
+   brch_bytes = tree.node_md[0].vals_off +
+      (size_t)tree.node_md[0].up *
+      (lite ? BPTR_LITE_PTR_BYTE : BPTR_NORM_PTR_BYTE);
+   leaf_bytes = tree.node_md[1].vals_off +
+      (size_t)(tree.node_md[1].up - 1) * tree.value_size;
+   node_bytes = _bptr_util_bfsz_rdup(
+      brch_bytes > leaf_bytes ? brch_bytes : leaf_bytes, alignment);
    for (size_t i = 1; i < 4; i++)
     {
-      nodes[i] = calloc(1, sizeof *nodes[i] + 16);
+      nodes[i] = aligned_alloc(alignment, node_bytes);
       require(nodes[i] != NULL, "allocate hand-built node");
-      nodes[i]->vals = calloc(1, 32);
-      require(nodes[i]->vals != NULL, "allocate hand-built values");
+      require(((uintptr_t)nodes[i] & (alignment - 1)) == 0,
+              "hand-built node alignment");
+      memset(nodes[i], 0, node_bytes);
       nodes[i]->node_idx = i;
       nodes[i]->key_count = 1;
       nodes[i]->flags = BPTR_NODE_FLAG_VALID;
       nodes[i]->is_dirty = 1;
       if (i != 1)
-       {
          nodes[i]->parent = 1;
-         nodes[i]->is_leaf = 1;
-         nodes[i]->flags |= BPTR_NODE_FLAG_LEAF;
-       }
     }
    nodes[1]->level = 1;
    nodes[2]->next = 3;
@@ -197,10 +202,10 @@ static void graph_checks(_Bool lite)
    memcpy(nodes[1]->keys, &ten, 8);
    memcpy(nodes[2]->keys, &one, 8);
    memcpy(nodes[3]->keys, &ten, 8);
-   memcpy(nodes[2]->vals, &eleven, 8);
-   memcpy(nodes[3]->vals, &twenty_two, 8);
-   child_set(lite, 0, 2);
-   child_set(lite, 1, 3);
+   memcpy(bptr_leaf_vali(&tree, nodes[2], 0), &eleven, 8);
+   memcpy(bptr_leaf_vali(&tree, nodes[3], 0), &twenty_two, 8);
+   child_set(&tree, 0, 2);
+   child_set(&tree, 1, 3);
    tree.root_idx = 1;
    tree.height = 2;
    tree.node_cnt = 3;
@@ -237,12 +242,14 @@ static void graph_checks(_Bool lite)
    nodes[2]->node_idx = 2;
    nodes[2]->flags = 0;
    verify(&tree, &model, "flags/level");
+   nodes[2]->flags = BPTR_NODE_FLAG_VALID | 0x0002u;
+   verify(&tree, &model, "flags/level");
    nodes[2]->flags = BPTR_NODE_FLAG_VALID;
+   nodes[1]->flags = 0;
    verify(&tree, &model, "flags/level");
-   nodes[2]->flags |= BPTR_NODE_FLAG_LEAF;
-   nodes[2]->is_leaf = 0;
+   nodes[1]->flags = BPTR_NODE_FLAG_VALID | 0x0002u;
    verify(&tree, &model, "flags/level");
-   nodes[2]->is_leaf = 1;
+   nodes[1]->flags = BPTR_NODE_FLAG_VALID;
    nodes[2]->level = 1;
    verify(&tree, &model, "flags/level");
    nodes[2]->level = 0;
@@ -279,9 +286,9 @@ static void graph_checks(_Bool lite)
    nodes[2]->keys[0] ^= 1;
    verify(&tree, &model, "key byte");
    nodes[2]->keys[0] ^= 1;
-   ((unsigned char *)nodes[3]->vals)[7] ^= 1;
+   ((unsigned char *)bptr_leaf_vali(&tree, nodes[3], 0))[7] ^= 1;
    verify(&tree, &model, "value byte");
-   ((unsigned char *)nodes[3]->vals)[7] ^= 1;
+   ((unsigned char *)bptr_leaf_vali(&tree, nodes[3], 0))[7] ^= 1;
    nodes[1]->keys[0] ^= 1;
    verify(&tree, &model, "separator");
    nodes[1]->keys[0] ^= 1;
@@ -294,30 +301,39 @@ static void graph_checks(_Bool lite)
    verify(&tree, &model, "strictly ordered");
    nodes[1]->key_count = 1;
 
-   child_set(lite, 1, 2);
+   child_set(&tree, 1, 2);
    verify(&tree, &model, "duplicate child ownership");
-   child_set(lite, 1, 3);
-   child_set(lite, 0, 1);
+   child_set(&tree, 1, 3);
+   child_set(&tree, 0, 1);
    verify(&tree, &model, "duplicate child ownership");
-   child_set(lite, 0, 0);
+   child_set(&tree, 0, 0);
    verify(&tree, &model, "outside");
-   child_set(lite, 0, 4);
+   child_set(&tree, 0, 4);
    verify(&tree, &model, "outside");
-   child_set(lite, 0, 2);
+   child_set(&tree, 0, 2);
    failed_fetch = 3;
    verify(&tree, &model, "fetch node");
    failed_fetch = 0;
-   void *saved_values = nodes[2]->vals;
-   nodes[2]->vals = NULL;
-   verify(&tree, &model, "NULL values");
-   nodes[2]->vals = saved_values;
+   saved_off = tree.node_md[0].vals_off;
+   tree.node_md[0].vals_off = 0;
+   verify(&tree, &model, "node_md");
+   tree.node_md[0].vals_off = saved_off;
+   saved_off = tree.node_md[1].vals_off;
+   tree.node_md[1].vals_off += 1;
+   verify(&tree, &model, "node_md");
+   tree.node_md[1].vals_off = saved_off;
+   tree.node_md[0].up += 1;
+   verify(&tree, &model, "node_md");
+   tree.node_md[0].up -= 1;
+   tree.node_md[1].low += 1;
+   verify(&tree, &model, "node_md");
+   tree.node_md[1].low -= 1;
    verify(&tree, &model, NULL);
    require(nodes[1]->is_dirty && nodes[2]->is_dirty && nodes[3]->is_dirty,
             "observer changed dirty state");
 
    for (size_t i = 1; i < 4; i++)
     {
-      free(nodes[i]->vals);
       free(nodes[i]);
       nodes[i] = NULL;
     }

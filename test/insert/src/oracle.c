@@ -187,14 +187,12 @@ static int capture(struct observer *observer, size_t position,
                     " identity/parent: actual index %" PRIuFAST64
                     " parent %" PRIuFAST64 ", expected parent %" PRIuFAST64,
                     copy->index, node->node_idx, node->parent, copy->parent);
-   else if ((node->flags & BPTR_NODE_FLAG_VALID) == 0 ||
-            node->level != copy->level ||
-            node->is_leaf != (copy->level == 0) ||
-            !!(node->flags & BPTR_NODE_FLAG_LEAF) != (copy->level == 0))
+   else if (node->flags != BPTR_NODE_FLAG_VALID ||
+            node->level != copy->level)
       status = fail(observer, "live node %" PRIuFAST64
-                    " flags/level: flags %u leaf %u level %u, expected level %u",
-                    copy->index, (unsigned)node->flags, (unsigned)node->is_leaf,
-                    (unsigned)node->level, (unsigned)copy->level);
+                    " flags/level: flags %u level %u, expected flags %u level %u",
+                    copy->index, (unsigned)node->flags, (unsigned)node->level,
+                    (unsigned)BPTR_NODE_FLAG_VALID, (unsigned)copy->level);
    else if (node->key_count < minimum || node->key_count > capacity)
       status = fail(observer, "live node %" PRIuFAST64
                     " occupancy %u outside [%zu,%zu]", copy->index,
@@ -217,13 +215,10 @@ static int capture(struct observer *observer, size_t position,
    if (copy->keys == NULL || copy->values == NULL)
       status = fail(observer, "live snapshot allocation failed at node %"
                     PRIuFAST64, copy->index);
-   else if (node->vals == NULL)
-      status = fail(observer, "live node %" PRIuFAST64 " has NULL values",
-                    copy->index);
    else
     {
       memcpy(copy->keys, node->keys, key_bytes);
-      memcpy(copy->values, node->vals, value_bytes);
+      memcpy(copy->values, bptr_node_vals(tree, node), value_bytes);
     }
    bptr_node_unload(tree, node);
    if (status != 0) return status;
@@ -259,11 +254,49 @@ static int capture(struct observer *observer, size_t position,
    return 0;
 }
 
+static int check_node_md(struct observer *observer, size_t *leaf_capacity,
+                         size_t *branch_capacity)
+{
+   struct bptr *tree = observer->tree;
+   const struct insert_model *model = observer->model;
+   size_t pointer_bytes = tree->is_lite ? BPTR_LITE_PTR_BYTE : BPTR_NORM_PTR_BYTE;
+   struct bptr expected = {0};
+
+   if (tree->node_size < BPTR_NODE_METADATA_BYTE + pointer_bytes ||
+       tree->node_size > UINT32_MAX)
+      return fail(observer, "live tree has impossible geometry or height");
+   *leaf_capacity = (tree->node_size - BPTR_NODE_METADATA_BYTE) /
+                    (model->key_size + model->value_size);
+   *branch_capacity = (tree->node_size - BPTR_NODE_METADATA_BYTE - pointer_bytes) /
+                      (model->key_size + pointer_bytes);
+   if (*leaf_capacity < 1 || *branch_capacity < 2)
+      return fail(observer, "live layout cannot hold a valid tree");
+   expected.is_lite = tree->is_lite;
+   expected.node_size = tree->node_size;
+   expected.key_size = tree->key_size;
+   expected.value_size = tree->value_size;
+   if (_bptr_node_md_set(&expected) != 0)
+      return fail(observer, "live layout cannot hold a valid tree");
+   for (size_t i = 0; i < 2; i++)
+      if (tree->node_md[i].low != expected.node_md[i].low ||
+          tree->node_md[i].up != expected.node_md[i].up ||
+          tree->node_md[i].vals_off != expected.node_md[i].vals_off)
+         return fail(observer, "live node_md[%zu] mismatch: expected "
+                     "(low=%" PRIuFAST32 ", up=%" PRIuFAST32 ", vals_off=%zu) "
+                     "actual (low=%" PRIuFAST32 ", up=%" PRIuFAST32
+                     ", vals_off=%zu)",
+                     i, expected.node_md[i].low, expected.node_md[i].up,
+                     expected.node_md[i].vals_off,
+                     tree->node_md[i].low, tree->node_md[i].up,
+                     tree->node_md[i].vals_off);
+   return 0;
+}
+
 int insert_live_verify(struct bptr *tree, const struct insert_model *model,
                         char *reason, size_t reason_size)
 {
    struct observer observer;
-   size_t leaf_capacity, branch_capacity, pointer_bytes, record = 0;
+   size_t leaf_capacity, branch_capacity, record = 0;
    int status = 1;
 
    memset(&observer, 0, sizeof observer);
@@ -288,19 +321,14 @@ int insert_live_verify(struct bptr *tree, const struct insert_model *model,
          return fail(&observer, "live empty tree has root %" PRIuFAST64
                      " height %" PRIuFAST32 " nodes %" PRIuFAST64,
                      tree->root_idx, tree->height, tree->node_cnt);
-      return 0;
+      return check_node_md(&observer, &leaf_capacity, &branch_capacity);
     }
-   pointer_bytes = tree->is_lite ? 4 : 8;
-   if (tree->node_size < 64 + pointer_bytes || tree->height == 0 ||
+   if (tree->height == 0 ||
        tree->height > UINT16_MAX + UINT32_C(1) ||
        tree->height > model->count || model->count > (SIZE_MAX - 1) / 2)
       return fail(&observer, "live tree has impossible geometry or height");
-   leaf_capacity = (tree->node_size - 64) /
-                   (model->key_size + model->value_size);
-   branch_capacity = (tree->node_size - 64 - pointer_bytes) /
-                     (model->key_size + pointer_bytes);
-   if (leaf_capacity < 1 || branch_capacity < 2)
-      return fail(&observer, "live layout cannot hold a valid tree");
+   if (check_node_md(&observer, &leaf_capacity, &branch_capacity) != 0)
+      return 1;
    /* Every internal node has at least two children and every leaf a record. */
    observer.bound = model->count * 2 - 1;
    if (tree->node_cnt == 0 || tree->node_cnt > observer.bound ||

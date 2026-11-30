@@ -73,18 +73,11 @@ static void release(size_t slot)
     }
 }
 
-static bptr_node_t child(const struct bptr_node *node, uint32_t slot)
+static bptr_node_t child(struct bptr_node *node, uint32_t slot)
 {
-    const unsigned char *values = node->vals;
-    if (insert_state.tree->is_lite) {
-        uint32_t index;
-        memcpy(&index, values + slot * sizeof index, sizeof index);
-        return index;
-    } else {
-        uint64_t index;
-        memcpy(&index, values + slot * sizeof index, sizeof index);
-        return index;
-    }
+    if (insert_state.tree->is_lite)
+        return bptr_brch_vals(insert_state.tree, node, BPTR_LITE_PTR_TYPE)[slot];
+    return bptr_brch_vals(insert_state.tree, node, BPTR_NORM_PTR_TYPE)[slot];
 }
 
 /* Read child IDs before the probe, then reopen so collection cannot warm the
@@ -92,8 +85,7 @@ static bptr_node_t child(const struct bptr_node *node, uint32_t slot)
 static void leaf_indices(bptr_node_t *first, bptr_node_t *last)
 {
     pin(insert_state.tree->root_idx, 0);
-    insert_require(!insert_state.refs[0]->is_leaf &&
-                   insert_state.refs[0]->level == 1 &&
+    insert_require(insert_state.refs[0]->level == 1 &&
                    insert_state.refs[0]->key_count > 0,
                    "failure fixture must have a branch root and leaf children");
     *first = child(insert_state.refs[0], 0);
@@ -164,7 +156,7 @@ void test_insert_cache_errors(void)
         insert_require(!position.is_found && position.idx == 0 &&
                        position.node->node_idx == first &&
                        position.node->key_count ==
-                           insert_state.tree->node_bound.leaf.up - 1,
+                           insert_state.tree->node_md[1].up - 1,
                        "split failure setup requires absent position in full target");
         release(2);
         insert_expect_error(&fresh, &replacement, BPTR_E_CACHE_FULL,
