@@ -5,6 +5,7 @@
 #include "bptree.h"
 #include "bptr_internal.h"
 #include "test_bptr_temp.h"
+#include "test_bptr_setup.h"
 
 void _bptr_path(char *dest, size_t sz, const char *filename)
 {

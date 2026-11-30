@@ -1,14 +1,26 @@
 /*----------------------------- Private Includes -----------------------------*/
+#include <string.h>
 #include "test_bptr_temp.h"
 #include "bptr_internal.h"
 /*--------------------------- Private Includes END ---------------------------*/
 
 
 /*---------------------- Private Function Declarations -----------------------*/
-int cmp_u32(const void *lhs, const void *rhs)
-{ return (const uint32_t *)lhs - (const uint32_t *)rhs; }
-int cmp_u64(const void *lhs, const void *rhs)
-{ return (const uint64_t *)lhs - (const uint64_t *)rhs; }
+static int cmp_u32(const void *lhs, const void *rhs)
+{
+   uint32_t a, b;
+   memcpy(&a, lhs, sizeof(a));
+   memcpy(&b, rhs, sizeof(b));
+   return (a > b) - (a < b);
+}
+
+static int cmp_u64(const void *lhs, const void *rhs)
+{
+   uint64_t a, b;
+   memcpy(&a, lhs, sizeof(a));
+   memcpy(&b, rhs, sizeof(b));
+   return (a > b) - (a < b);
+}
 /*-------------------- Private Function Declarations END ---------------------*/
 
 
