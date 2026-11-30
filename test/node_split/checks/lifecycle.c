@@ -17,13 +17,12 @@
 
 static struct template tmpl;
 static struct bptr tree;
-/* Aligned storage for the node's flexible keys, plus independent children. */
+/* Aligned storage for the node's flexible keys and inline values at vals_off. */
 struct fake_node {
-   union {
-      max_align_t alignment;
-      unsigned char bytes[sizeof(struct bptr_node) + 6 * sizeof(int64_t)];
-   } data;
-   BPTR_LITE_PTR_TYPE children[6];
+   _Alignas(struct bptr_node) _Alignas(max_align_t)
+      unsigned char bytes[sizeof(struct bptr_node)
+                          + 8 * sizeof(int64_t)
+                          + _Alignof(max_align_t)];
    _Bool loaded;
 };
 static struct fake_node nodes[512];
@@ -70,7 +69,7 @@ int tools_instantiate(const char *src, const char *dst)
 static struct bptr_node *fake_at(bptr_node_t index)
 {
    assert(index > 0 && index < 512);
-   return (struct bptr_node *)nodes[index].data.bytes;
+   return (struct bptr_node *)nodes[index].bytes;
 }
 
 static bptr_node_t make_node(unsigned int level, bptr_node_t parent,
@@ -81,7 +80,7 @@ static bptr_node_t make_node(unsigned int level, bptr_node_t parent,
    node->node_idx = index;
    node->parent = parent;
    node->level = level;
-   node->is_leaf = level == 0;
+   node->flags = BPTR_NODE_FLAG_VALID;
    node->key_count = temp_shape_keys(shape, level == 0 ? 4 : 5);
    if (level == 0)
     {
@@ -90,13 +89,13 @@ static bptr_node_t make_node(unsigned int level, bptr_node_t parent,
     }
    else
     {
-      node->vals = nodes[index].children;
+      BPTR_LITE_PTR_TYPE *children = bptr_brch_vals(&tree, node, BPTR_LITE_PTR_TYPE);
       for (unsigned int child = 0; child <= node->key_count; child++)
        {
          if (child != 0)
             ((int64_t *)node->keys)[child - 1] = tmpl.st + next_record * tmpl.interval;
-         nodes[index].children[child] = make_node(level - 1, index,
-                                                  temp_shape_child(shape, child));
+         children[child] = make_node(level - 1, index,
+                                     temp_shape_child(shape, child));
        }
     }
    return index;
@@ -116,9 +115,17 @@ struct bptr *bptr_load(const char *path, uint64_t capacity,
    next_record = original_leaves = 0;
    tree.height = tmpl.lay_cnt;
    tree.node_size = 128;
+   tree.key_size = sizeof(int64_t);
+   tree.value_size = sizeof(int64_t);
    tree.is_lite = 1;
-   tree.node_bound.leaf.up = 5;
-   tree.node_bound.brch.up = 6;
+   assert(_bptr_node_md_set(&tree) == 0);
+   assert(tree.node_md[1].up == 5 && tree.node_md[0].up == 6);
+   assert(tree.node_md[0].vals_off
+          + tree.node_md[0].up * sizeof(BPTR_LITE_PTR_TYPE)
+          <= sizeof nodes[0].bytes);
+   assert(tree.node_md[1].vals_off
+          + (tree.node_md[1].up - 1) * tree.value_size
+          <= sizeof nodes[0].bytes);
    tree.root_idx = make_node(tmpl.lay_cnt - 1, 0, tmpl.shape.root);
    tree.record_cnt = next_record;
    tree.node_cnt = next_node;
@@ -147,7 +154,7 @@ bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
 {
    (void)key;
    (void)val;
-   assert(self == &tree && tree_open && node->is_leaf);
+   assert(self == &tree && tree_open && node->level == 0);
    assert(nodes[node->node_idx].loaded && node->key_count == 4);
    unsigned int additions = 1;
    bptr_node_t parent = node->parent;
