@@ -126,7 +126,7 @@ The occupancy suite builds independent split images with correct record totals,
 links and separators. It checks leaf and branch minima/maxima, odd and even
 capacities, one-key leaves, and the root exception in lite and normal layouts.
 It also rejects empty non-root nodes, extreme stored counts, forged parentless
-nodes trying to claim the root exception, and inconsistent leaf/branch flags.
+nodes trying to claim the root exception, and invalid node flags.
 
 The shape suites cover asymmetric occupancy, canonical naming, reuse, invalid
 selectors, sparse count arithmetic, and independently encoded inserted images
@@ -270,7 +270,7 @@ modified instance cannot pass reuse merely by retaining the original file size.
 
 Before creating directories or creating/reusing an image, the generator counts
 the requested shape. A full tree has
-`1 + brch.up + ... + brch.up^(LAY_CNT - 1)` nodes. Custom shapes are counted
+`1 + node_md[0].up + ... + node_md[0].up^(LAY_CNT - 1)` nodes. Custom shapes are counted
 through a sparse tree of overrides, aggregating untouched full subtrees
 arithmetically rather than enumerating them.
 It refuses a count above `UINT32_MAX` in lite mode or `UINT64_MAX` in normal
@@ -301,7 +301,7 @@ temp_full_generate: interval -2 descends; retry with interval 2 and st -79858 (i
 ```
 
 `record_cnt` is the number of records the requested shape holds (for full trees,
-`leaf.up - 1` keys per leaf over `brch.up^(lay_cnt - 1)` leaves), so the suggested start is the last
+`node_md[1].up - 1` keys per leaf over `node_md[0].up^(lay_cnt - 1)` leaves), so the suggested start is the last
 key of the refused lattice and the two requests hold the same keys.  The numbers
 are printed only when they can be computed: a layout that holds no tree, or an
 `int64_t` overflow, falls back to the symbolic recipe.
@@ -414,16 +414,16 @@ signed key endpoints. A valid template whose intermediate count-times-interval
 product would exceed `int64_t` is therefore still accepted.
 
 Every visited node is checked for legal occupancy, including split instances.
-If a leaf's maximum is `L = leaf.up - 1`, a non-root leaf must hold between
-`ceil(L / 2)` and `L` records. A branch's maximum is `B = brch.up` children;
+If a leaf's maximum is `L = node_md[1].up - 1`, a non-root leaf must hold between
+`ceil(L / 2)` and `L` records. A branch's maximum is `B = node_md[0].up` children;
 a non-root branch must hold between `ceil(B / 2) - 1` and `B - 1` keys.
 The root of these nonempty images may hold as few as one key. These are legal
 bounds rather than a requirement for one exact split distribution. Pristine
 templates also undergo exact requested occupancy and record-total checks.
 The verifier reads each node's persisted count before fetching it through the
 library, because decoding an overfull node could otherwise overrun its arrays.
-It also requires every visited node's `VALID` flag and checks that its `LEAF`
-flag agrees with its level, including both leaves produced by a split.
+It also requires every visited node's `VALID` flag with no unknown flag bits
+set, including both leaves produced by a split.
 
 The name reader accepts noncanonical decimal spellings such as
 `01-0-16.bptr` and normalizes shape selectors. When the name cannot supply the
@@ -512,8 +512,8 @@ full-tree behavior.
 
 - The generator serves `lay_cnt` 1..254: one node stays pinned per level while
   its subtree is filled and the cache holds 256 slots. Full-tree image size grows as
-  `brch.up^(lay_cnt - 1)`, so realistic heights are 1..4 -- for the default
-  lite 512-byte layout (`leaf.up` 29, `brch.up` 38) 1/2/3 levels produce
+  `node_md[0].up^(lay_cnt - 1)`, so realistic heights are 1..4 -- for the default
+  lite 512-byte layout (`node_md[1].up` 29, `node_md[0].up` 38) 1/2/3 levels produce
   1/39/1483 nodes and 1 024/20 480/759 808 bytes.
 - `node_size` must be at least `64 + PTR + 2 * (8 + PTR)` (92 lite, 104 normal),
   the smallest node `bptr_init` accepts.  A request that cannot be served is

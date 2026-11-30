@@ -20,7 +20,7 @@ ORIGINAL_KEYS = [-11, -6, -1, 4]
 def node(normal, level, keys, values, parent=0, previous=0, following=0):
     block = bytearray(NODE_SIZE)
     pointer = "Q" if normal else "I"
-    struct.pack_into("=HHII", block, 0, 1 if level else 3, level, len(keys), 0)
+    struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
     struct.pack_into("=" + pointer * 3, block, 12, parent, following, previous)
     struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
     value_type = pointer if level else "q"

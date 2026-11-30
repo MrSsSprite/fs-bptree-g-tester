@@ -124,7 +124,7 @@ static int unhex(const char *p, unsigned char *out, size_t width)
         unsigned n = 0;
         for (unsigned j = 0; j < 2; ++j) {
             unsigned char c = (unsigned char)p[i * 2 + j];
-            unsigned d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10u : c >= 'A' && c <= 'F' ? c - 'A' + 10u : 16u;
+            unsigned d = c >= '0' && c <= '9' ? (unsigned)(c - '0') : c >= 'a' && c <= 'f' ? (unsigned)(c - 'a') + 10u : c >= 'A' && c <= 'F' ? (unsigned)(c - 'A') + 10u : 16u;
             if (d == 16) return -1;
             n = n * 16 + d;
         }

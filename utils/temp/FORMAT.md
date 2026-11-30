@@ -37,7 +37,7 @@ Live-node metadata occupies 64 bytes:
 
 | Offset | Width | Meaning |
 | --- | --- | --- |
-| 0 | 2 | flags: bit 0 valid, bit 1 leaf |
+| 0 | 2 | flags: bit 0 valid (all other bits 0; leaves have level 0) |
 | 2 | 2 | level |
 | 4 | 4 | key count K |
 | 8 | 4 | checksum, currently unused |
