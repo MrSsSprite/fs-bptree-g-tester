@@ -189,7 +189,7 @@ for a live-state failure, `failure.txt` and the operation log record the primary
 evidence at the time of failure. A persisted image alone cannot reconstruct
 every transient cache defect.
 
-`check-oracle` runs 78 isolated reference-model and live-observer observations,
+`check-oracle` runs 88 isolated reference-model and live-observer observations,
 including deliberately malformed hand-built graphs and reference balancing.
 `check-harness` also checks CLI validation, successful-case cleanup, preservation
 of unrelated files, seed replay, and diagnostic artifacts. It compiles separate
@@ -212,7 +212,7 @@ It fails when the implementation violates the contract; a passing checker
 regression does not convert a conformance failure into success.
 
 The new unit sources and independent image backend are compiled as
-C99 with the repository warning flags and `-Werror`; core objects keep the
+C11 with the repository warning flags and `-Werror`; core objects keep the
 shared build configuration. These checks validate the tester as well as the
 library, and do not replace its insertion verdicts.
 

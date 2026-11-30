@@ -95,19 +95,10 @@ static struct bptr_node *first_leaf(struct bptr *tree)
     {
       struct bptr_node *node = bptr_node_fetch(tree, index);
       require(node != NULL, "fetch first leaf");
-      if (node->is_leaf) return node;
-      if (tree->is_lite)
-       {
-         uint32_t child;
-         memcpy(&child, node->vals, sizeof child);
-         index = child;
-       }
-      else
-       {
-         uint64_t child;
-         memcpy(&child, node->vals, sizeof child);
-         index = child;
-       }
+      if (node->level == 0) return node;
+      index = tree->is_lite
+         ? bptr_brch_vals(tree, node, BPTR_LITE_PTR_TYPE)[0]
+         : bptr_brch_vals(tree, node, BPTR_NORM_PTR_TYPE)[0];
       bptr_node_unload(tree, node);
     }
    require(0, "first leaf traversal exceeded height");
@@ -153,12 +144,13 @@ int checked_bptr_insert(struct bptr *tree, const void *key, const void *value)
     {
       require(pending_tree == NULL, "unconsumed live-value adversary");
       struct bptr_node *leaf = first_leaf(tree);
-      require(leaf->key_count != 0 && leaf->vals != NULL,
+      require(leaf->key_count != 0,
                "first leaf has no record to mutate");
+      unsigned char *first_val = (unsigned char *)bptr_leaf_vali(tree, leaf, 0);
       pending_tree = tree;
       saved_leaf = leaf->node_idx;
-      saved_value = *(unsigned char *)leaf->vals;
-      *(unsigned char *)leaf->vals ^= 0x80;
+      saved_value = *first_val;
+      *first_val ^= 0x80;
       leaf->is_dirty = 1;
       bptr_node_unload(tree, leaf);
     }
@@ -238,7 +230,7 @@ int checked_bptr_unload(struct bptr *tree)
        {
          struct bptr_node *leaf = bptr_node_fetch(tree, saved_leaf);
          require(leaf != NULL, "restore hidden live value");
-         *(unsigned char *)leaf->vals = saved_value;
+         *(unsigned char *)bptr_leaf_vali(tree, leaf, 0) = saved_value;
          leaf->is_dirty = 1;
          bptr_node_unload(tree, leaf);
        }
