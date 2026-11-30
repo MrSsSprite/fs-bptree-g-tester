@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include "unity.h"
 #include "header.h"
-#include "unity_internals.h"
 /*--------------------------- Private Includes END ---------------------------*/
 
 /*------------------------------- Unity Setup --------------------------------*/
@@ -18,6 +17,7 @@ int main(void)
    UNITY_BEGIN();
 
    RUN_TEST(test_bptr_create);
+   RUN_TEST(test_bptr_flush_node_and_header);
 
    return UNITY_END();
 }
