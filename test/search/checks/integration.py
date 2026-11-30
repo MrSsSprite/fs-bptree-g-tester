@@ -53,7 +53,8 @@ def read_records(path):
     root = struct.unpack_from("=" + pointer, data, 28)[0]
     index = root
     while True:
-        _, level, count = struct.unpack_from("=HHI", data, index * size)
+        flags, level, count = struct.unpack_from("=HHI", data, index * size)
+        assert flags == 1, (path, index, flags)
         if not level:
             break
         index = struct.unpack_from("=" + pointer, data,
@@ -63,8 +64,8 @@ def read_records(path):
         assert index not in seen, (path, index)
         seen.add(index)
         offset = index * size
-        _, level, count = struct.unpack_from("=HHI", data, offset)
-        assert level == 0 and count > 0
+        flags, level, count = struct.unpack_from("=HHI", data, offset)
+        assert flags == 1 and level == 0 and count > 0
         leaf_keys = list(struct.unpack_from("=" + "q" * count, data, offset + 64))
         values = struct.unpack_from("=" + "q" * count, data,
                                     offset + 64 + 8 * count)
@@ -316,27 +317,30 @@ def wrong_result(parent):
     """Build a throwaway index mutant to prove query diagnostics and cleanup."""
     work = parent / "wrong-result"
     _, env = wrapped_tools(work)
-    original = (ROOT / "core/src/bptr_core.c").read_text()
-    needle = "(struct bptr_find_res){ is_found, node, srch_res }"
-    assert original.count(needle) == 1, "update the disposable search mutant"
-    mutant = work / "mutant_core.c"
-    mutant.write_text(original.replace('#include "../bptree.h"',
-                                      f'#include "{ROOT / "core/bptree.h"}"')
-                     .replace(needle,
-                              "(struct bptr_find_res){ is_found, node, srch_res + 1 }"))
+    mutant = work / "mutant_wrap.c"
+    mutant.write_text(
+        '#include "bptr_internal.h"\n\n'
+        'struct bptr_find_res __real_bptr_find_node(struct bptr *self, const void *key);\n\n'
+        'struct bptr_find_res __wrap_bptr_find_node(struct bptr *self, const void *key)\n'
+        '{\n'
+        '   struct bptr_find_res res = __real_bptr_find_node(self, key);\n'
+        '   if (res.node != NULL) res.idx += 1;\n'
+        '   return res;\n'
+        '}\n'
+    )
     sources = [*sorted((ROOT / "test/search/src").glob("*.c")),
                *sorted((ROOT / "test/helper").glob("*.c")),
                *sorted((ROOT / "core/src").glob("*.c")),
-               ROOT / "deps/unity/src/unity.c"]
-    sources = [mutant if source == ROOT / "core/src/bptr_core.c" else source
-               for source in sources]
+               ROOT / "deps/unity/src/unity.c",
+               mutant]
     # temp_shape is shared naming support and deliberately not a library API.
     sources.append(ROOT / "utils/temp/src/temp_shape.c")
     binary = work / "search-mutant"
     includes = [ROOT / "core", ROOT / "core/src", ROOT / "test/helper",
                 ROOT / "deps/unity/src", ROOT / "utils/temp/src"]
     run([os.environ.get("CC", "cc"), "-Wall", "-Wextra", "-g",
-         *[f"-I{path}" for path in includes], *sources, "-o", binary])
+         *[f"-I{path}" for path in includes], *sources,
+         "-Wl,--wrap=bptr_find_node", "-o", binary])
     directory = work / "templates"
     fixture(directory, height=1)
     before = snapshots(directory)
