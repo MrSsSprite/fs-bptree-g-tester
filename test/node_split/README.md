@@ -349,16 +349,18 @@ before copying. Existing template and instance directories are left untouched.
 
 ## What `temp_verify` checks
 
-- height (inferred for full fixtures or explicitly supplied for custom inserted images), `root_idx`,
-  the number of records and the number of nodes;
-- the leaf layer: one global chain, `prev`/`next` and `parent` of every leaf,
-  `flags` and `level`, every key against the `st`/`interval` lattice, every value against
-  `key * 2`, and the position and value of the inserted key when there is one;
-- every internal layer: the chain from both ends, `flags`, `level`, the
-  separator keys (`key[i]` is the leftmost key of the subtree of child `i + 1`)
-  and, without an inserted record, the exact requested occupancy at every path;
-- independently calculated original record, node and leaf totals, and final
-  node totals against both the header and the actual traversal.
+- The root index must be nonzero. The verifier derives the expected height
+  for full fixtures and uses the supplied height for custom inserted images.
+- At each level, the `next` chain must follow child order across parent
+  boundaries and end at zero.
+- Every node must have the correct `parent`, `flags`, `level` and legal occupancy.
+  Pristine fixtures must match the requested occupancy at every path.
+- Original leaf records must follow the `st`/`interval` lattice and have value
+  `key * 2`. The verifier checks the position and value of any inserted record.
+- Each internal separator `key[i]` must equal the leftmost key in the subtree
+  of child `i + 1`.
+- The verifier calculates the original record, node and leaf totals independently
+  and checks final node totals against both the header and the traversal.
 
 Not checked: checksums (`checksum` is not implemented by the library), the free
 list, and the exact size of the two nodes a split produces (a B+tree split that
