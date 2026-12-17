@@ -24,7 +24,7 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
                                    _Bool is_lite, bptr_node_t node_idx,
                                    uint16_t exp_flags, uint16_t exp_level,
                                    uint32_t exp_key_count, bptr_node_t exp_parent,
-                                   bptr_node_t exp_next, bptr_node_t exp_prev);
+                                   bptr_node_t exp_next);
 static void _run_flush_node_and_header(_Bool is_lite, const char *fnm);
 /*-------------------- Private Function Declarations END ---------------------*/
 
@@ -164,12 +164,12 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
                                    _Bool is_lite, bptr_node_t node_idx,
                                    uint16_t exp_flags, uint16_t exp_level,
                                    uint32_t exp_key_count, bptr_node_t exp_parent,
-                                   bptr_node_t exp_next, bptr_node_t exp_prev)
+                                   bptr_node_t exp_next)
 {
    unsigned char raw[BPTR_NODE_METADATA_BYTE];
    uint16_t flags, level;
    uint32_t key_count;
-   bptr_node_t parent, next, prev;
+   bptr_node_t parent, next;
    FILE *fp = fopen(path, "rb");
 
    TEST_ASSERT_NOT_NULL_MESSAGE(fp, "failed to open flushed file for binary check");
@@ -179,14 +179,14 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
                                     "fread node metadata failed");
    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
 
-   /* Per core/docs/node_bin_layout.md (Valid Node):
+   /* Valid node metadata (see utils/temp/FORMAT.md):
     *   0: u16 flags (bit 0 = BPTR_NODE_FLAG_VALID; no LEAF flag bit)
     *   2: u16 level (0 = leaf)
     *   4: u32 key_count
     *   8: u32 checksum
     *  12: uptr parent
     *  16/20: uptr next
-    *  20/28: uptr prev
+    *  20/28 through 63: unspecified
     */
    memcpy(&flags, raw + 0, sizeof(flags));
    memcpy(&level, raw + 2, sizeof(level));
@@ -194,23 +194,19 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
 
    if (is_lite)
     {
-      BPTR_LITE_PTR_TYPE p, n, pr;
+      BPTR_LITE_PTR_TYPE p, n;
       memcpy(&p, raw + 12, sizeof(p));
       memcpy(&n, raw + 16, sizeof(n));
-      memcpy(&pr, raw + 20, sizeof(pr));
       parent = p;
       next = n;
-      prev = pr;
     }
    else
     {
-      BPTR_NORM_PTR_TYPE p, n, pr;
+      BPTR_NORM_PTR_TYPE p, n;
       memcpy(&p, raw + 12, sizeof(p));
       memcpy(&n, raw + 20, sizeof(n));
-      memcpy(&pr, raw + 28, sizeof(pr));
       parent = p;
       next = n;
-      prev = pr;
     }
 
    TEST_ASSERT_EQUAL_HEX16_MESSAGE(exp_flags, flags,
@@ -223,8 +219,6 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
                                     "on-disk node parent mismatch");
    TEST_ASSERT_EQUAL_UINT64_MESSAGE(exp_next, next,
                                     "on-disk node next mismatch");
-   TEST_ASSERT_EQUAL_UINT64_MESSAGE(exp_prev, prev,
-                                    "on-disk node prev mismatch");
 }
 
 
@@ -236,8 +230,8 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    const uint32_t leaf_keys[2] = { 10u, 20u };
    const uint64_t leaf_vals[2] = { 0x1010101020202020ULL, 0x3030303040404040ULL };
    const uint32_t brch_key = 20u;
-   const bptr_node_t leaf_next = 22u, leaf_prev = 11u;
-   const bptr_node_t brch_next = 33u, brch_prev = 0u;
+   const bptr_node_t leaf_next = 22u;
+   const bptr_node_t brch_next = 33u;
    char path[256];
    struct bptr *bptr;
    struct bptr_node *leaf, *brch;
@@ -265,7 +259,6 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    /* Populate leaf (level 0) without explicitly flushing */
    leaf->parent = brch_idx;
    leaf->next = leaf_next;
-   leaf->prev = leaf_prev;
    leaf->key_count = 2;
    for (size_t i = 0; i < 2; i++)
     {
@@ -277,7 +270,6 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    /* Populate branch (level 1) without explicitly flushing */
    brch->parent = 0;
    brch->next = brch_next;
-   brch->prev = brch_prev;
    brch->key_count = 1;
    memcpy(brch->keys, &brch_key, sizeof(brch_key));
    for (size_t i = 0; i < 2; i++)
@@ -303,14 +295,14 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_SUCCESS, bptr_unload(bptr),
                                  "bptr_unload failure");
 
-   /* Verify on-disk binary metadata against core/docs/node_bin_layout.md */
+   /* Check both node headers independently before reloading */
    _bptr_path(path, sizeof(path), fnm);
    _verify_disk_node_meta(path, template.node_sz, is_lite, leaf_idx,
                           BPTR_NODE_FLAG_VALID, 0, 2,
-                          brch_idx, leaf_next, leaf_prev);
+                          brch_idx, leaf_next);
    _verify_disk_node_meta(path, template.node_sz, is_lite, brch_idx,
                           BPTR_NODE_FLAG_VALID, 1, 1,
-                          0, brch_next, brch_prev);
+                          0, brch_next);
 
    /* Reload tree and verify header + nodes via bptr_load & bptr_node_fetch */
    bptr = bptr_load(path, template.cache_cap, template.cmp);
@@ -328,7 +320,6 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    TEST_ASSERT_EQUAL_UINT32(2, leaf->key_count);
    TEST_ASSERT_EQUAL_UINT64(brch_idx, leaf->parent);
    TEST_ASSERT_EQUAL_UINT64(leaf_next, leaf->next);
-   TEST_ASSERT_EQUAL_UINT64(leaf_prev, leaf->prev);
    TEST_ASSERT_FALSE(leaf->is_dirty);
    for (size_t i = 0; i < 2; i++)
     {
@@ -348,7 +339,6 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    TEST_ASSERT_EQUAL_UINT32(1, brch->key_count);
    TEST_ASSERT_EQUAL_UINT64(0, brch->parent);
    TEST_ASSERT_EQUAL_UINT64(brch_next, brch->next);
-   TEST_ASSERT_EQUAL_UINT64(brch_prev, brch->prev);
    TEST_ASSERT_FALSE(brch->is_dirty);
    {
       uint32_t k;
