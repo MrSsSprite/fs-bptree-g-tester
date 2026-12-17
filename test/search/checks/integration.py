@@ -72,7 +72,7 @@ def read_records(path):
         assert list(values) == [key * 2 for key in leaf_keys]
         leaves.append((index, len(keys), count))
         keys.extend(leaf_keys)
-        # Node metadata: flags, level, count, checksum, parent, next, previous.
+        # Node metadata: flags, level, count, checksum, parent, next.
         index = struct.unpack_from("=" + pointer, data,
                                    offset + 12 + struct.calcsize(pointer))[0]
     assert len(keys) == records and keys == sorted(set(keys))

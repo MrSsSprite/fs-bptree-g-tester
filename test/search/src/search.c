@@ -333,7 +333,7 @@ static void _verify(void)
 static void _catalog(void)
 {
    struct search_state *s = &search_state;
-   bptr_node_t index = s->tree->root_idx, previous = 0;
+   bptr_node_t index = s->tree->root_idx;
    uint64_t total = 0;
    size_t capacity = 0;
    uint32_t depth = 0;
@@ -364,10 +364,9 @@ static void _catalog(void)
     {
       struct bptr_node *node = s->refs[1];
       struct search_leaf *leaf;
-      bptr_node_t next = node->next;
 
       search_require(node->level == 0 && node->flags == BPTR_NODE_FLAG_VALID &&
-                     node->prev == previous &&
+                     node->node_idx == index &&
                      node->key_count > 0 && total <= s->record_count &&
                      node->key_count <= s->record_count - total &&
                      s->leaf_count < s->tree->node_cnt,
@@ -394,14 +393,14 @@ static void _catalog(void)
                      "%s: unexpected first key in oracle leaf %" PRIuFAST64,
                      s->tmpl->path, node->node_idx);
       total += node->key_count;
-      previous = node->node_idx;
+      index = node->next;
       bptr_node_unload(s->tree, node);
       s->refs[1] = NULL;
-      if (next == 0) break;
+      if (index == 0) break;
       bptr_errno = 0;
-      s->refs[1] = bptr_node_fetch(s->tree, next);
+      s->refs[1] = bptr_node_fetch(s->tree, index);
       search_require(s->refs[1] != NULL, "%s: cannot read next oracle leaf %"
-                     PRIuFAST64 ": %d", s->tmpl->path, next, bptr_errno);
+                     PRIuFAST64 ": %d", s->tmpl->path, index, bptr_errno);
     }
    search_require(total == s->record_count, "%s: incomplete oracle leaf chain",
                   s->tmpl->path);
