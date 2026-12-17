@@ -45,12 +45,11 @@ class VerifierOverflow(unittest.TestCase):
         pointer = "Q" if normal else "I"
         height = 2 if len(leaves) > 1 else 1
 
-        def node(level, keys, values, parent=0, previous=0, following=0):
+        def node(level, keys, values, parent=0, following=0):
             block = bytearray(size)
             struct.pack_into("=HHII", block, 0, 1,
                              level, len(keys), 0)
-            struct.pack_into("=" + pointer * 3, block, 12,
-                             parent, following, previous)
+            struct.pack_into("=" + pointer * 2, block, 12, parent, following)
             struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
             value_type = pointer if level else "q"
             struct.pack_into("=" + value_type * len(values), block,
@@ -72,7 +71,6 @@ class VerifierOverflow(unittest.TestCase):
             values = [inserted[1] if inserted and key == inserted[0]
                       else wrapped(key * 2) for key in keys]
             blocks.append(node(0, keys, values, parent=1 if height == 2 else 0,
-                               previous=index + 1 if index else 0,
                                following=index + 3 if index + 1 < len(leaves) else 0))
         path = self.directory / "image.bptr"
         path.write_bytes(b"".join(blocks))

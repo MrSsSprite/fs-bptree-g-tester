@@ -89,10 +89,10 @@ def split_image(normal):
     leaves[children // 2:children // 2 + 1] = [expanded[:3], expanded[3:]]
     left_children = children // 2 + 1
 
-    def node(level, keys, values, parent=0, previous=0, following=0):
+    def node(level, keys, values, parent=0, following=0):
         block = bytearray(NODE_SIZE)
         struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
-        struct.pack_into("=" + pointer * 3, block, 12, parent, following, previous)
+        struct.pack_into("=" + pointer * 2, block, 12, parent, following)
         struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
         value_type = pointer if level else "q"
         struct.pack_into("=" + value_type * len(values), block,
@@ -109,12 +109,10 @@ def split_image(normal):
                               (3, left_children, len(leaves))):
         blocks.append(node(1, [leaves[i][0] for i in range(begin + 1, end)],
                            list(range(4 + begin, 4 + end)), parent=1,
-                           previous=2 if index == 3 else 0,
                            following=3 if index == 2 else 0))
     for i, keys in enumerate(leaves):
         blocks.append(node(0, keys, [key * 2 for key in keys],
                            parent=2 if i < left_children else 3,
-                           previous=3 + i if i else 0,
                            following=5 + i if i + 1 < len(leaves) else 0))
     return Image(b"".join(blocks)), inserted
 
@@ -219,6 +217,18 @@ class VerifierParents(unittest.TestCase):
             image.replace_child(parent, 1, image.children(parent)[2])
             with self.subTest(normal=normal):
                 self.assert_rejected(image, "parent must reference it exactly once")
+
+    def test_branch_order_must_match_sibling_chain(self):
+        for normal in (False, True):
+            with self.subTest(normal=normal):
+                image = self.generated(normal)
+                parent = image.children(image.root)[0]
+                # Preserve ownership, separator minima, counts and the entire
+                # sibling chain. Only the order in the child array changes.
+                left, right = image.children(parent)[1:3]
+                image.replace_child(parent, 1, right)
+                image.replace_child(parent, 2, left)
+                self.assert_rejected(image, "sibling chain disagrees with child order")
 
     def test_branch_missing_from_its_parent(self):
         for normal in (False, True):

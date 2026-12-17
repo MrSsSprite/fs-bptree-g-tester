@@ -92,7 +92,7 @@ int temp_full_path(char *buf, size_t size, const char *dir, unsigned int lay_cnt
  * two.  Every leaf holds `node_md[1].up - 1' keys, every internal node holds
  * `node_md[0].up - 1' keys and `node_md[0].up' children, and key i of an
  * internal node is the 0th key of the leftmost descendant leaf of its
- * (i + 1)th child.  Every level forms one doubly linked list crossing parent
+ * (i + 1)th child.  Every level forms one singly linked list crossing parent
  * boundaries.
  *
  * A plain function rather than a test case: it does not assert, so it does not
@@ -551,7 +551,7 @@ static int _fixture_matches(const char *path, unsigned int lay_cnt,
 
 
 /**
- * @brief   Append @p node to the doubly linked list of its level
+ * @brief   Append @p node to the forward chain of its level
  *
  * Every level of the tree forms a single list crossing parent boundaries: the
  * rightmost child of a node is linked to the leftmost child of the next node
@@ -562,7 +562,7 @@ static int _fixture_matches(const char *path, unsigned int lay_cnt,
  * @param[in,out] prev_at_level  one entry per level; holds the index of the
  *                               node most recently created at that level, or
  *                               0 if none
- * @param[in,out] node           node to append; @c prev and @c next are set
+ * @param[in,out] node           new tail, with @c next set to zero
  *
  * @return  TEMP_FULL_OK on success; TEMP_FULL_E_CHAIN when the left sibling
  *          cannot be fetched
@@ -573,7 +573,6 @@ static int _level_chain_push(struct bptr *self, bptr_node_t *prev_at_level,
    struct bptr_node *prev_n;
 
    node->next = 0;
-   node->prev = prev_at_level[node->level];
    if (prev_at_level[node->level] == 0)
     {
       prev_at_level[node->level] = node->node_idx;
@@ -945,7 +944,8 @@ struct fixture_reader {
    FILE *file;
    uint32_t node_size, ptr_size, leaf_keys, branch_keys;
    uint64_t nodes, records, seen_nodes, seen_records;
-   uint64_t *previous, *next;
+   _Bool *seen_level;
+   uint64_t *next;
    int64_t cursor, interval;
 };
 static uint64_t fixture_pointer(const unsigned char *p, uint32_t width)
@@ -980,15 +980,13 @@ static int fixture_node(struct fixture_reader *r, uint64_t index, uint64_t paren
    memcpy(&stored_level, metadata + 2, 2);
    memcpy(&keys, metadata + 4, 4);
    uint32_t requested = temp_shape_keys(shape, level == 0 ? r->leaf_keys : r->branch_keys);
-   uint64_t prev = fixture_pointer(metadata + 12 + 2u * r->ptr_size, r->ptr_size);
-   uint64_t next = fixture_pointer(metadata + 12 + r->ptr_size, r->ptr_size);
    if (index == 0 || ++r->seen_nodes > r->nodes ||
        flags != BPTR_NODE_FLAG_VALID ||
        stored_level != level || keys != requested ||
        fixture_pointer(metadata + 12, r->ptr_size) != parent ||
-       prev != r->previous[level] ||
-       (r->previous[level] != 0 && r->next[level] != index)) return TEMP_FULL_E_FIXTURE;
-   r->previous[level] = index; r->next[level] = next;
+       (r->seen_level[level] && r->next[level] != index)) return TEMP_FULL_E_FIXTURE;
+   r->seen_level[level] = 1;
+   r->next[level] = fixture_pointer(metadata + 12 + r->ptr_size, r->ptr_size);
    if (level == 0) {
       for (uint32_t i = 0; i < keys; i++) {
          int64_t key, value;
@@ -1049,16 +1047,16 @@ static int _shape_fixture_matches(const char *path, unsigned int levels,
        fixture_pointer(header + 28 + 2u * reader.ptr_size, reader.ptr_size) != 0) {
       status = TEMP_FULL_E_FIXTURE; goto finish;
    }
-   reader.previous = calloc(levels, sizeof *reader.previous);
+   reader.seen_level = calloc(levels, sizeof *reader.seen_level);
    reader.next = calloc(levels, sizeof *reader.next);
-   if (reader.previous == NULL || reader.next == NULL) { status = TEMP_FULL_E_ALLOC; goto finish; }
+   if (reader.seen_level == NULL || reader.next == NULL) { status = TEMP_FULL_E_ALLOC; goto finish; }
    status = fixture_node(&reader, root, 0, levels - 1u, shape->root, &leftmost);
    if (status == TEMP_FULL_OK && (reader.seen_nodes != counts->nodes || reader.seen_records != counts->records))
       status = TEMP_FULL_E_FIXTURE;
    for (unsigned int i = 0; status == TEMP_FULL_OK && i < levels; i++)
       if (reader.next[i] != 0) status = TEMP_FULL_E_FIXTURE;
 finish:
-   free(reader.previous); free(reader.next);
+   free(reader.seen_level); free(reader.next);
    fclose(reader.file);
    return status;
 }

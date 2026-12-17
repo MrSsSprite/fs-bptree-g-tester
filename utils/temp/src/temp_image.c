@@ -202,7 +202,8 @@ struct reader {
     struct shape_index index;
     struct temp_image_result *result;
     uint32_t ptr, leaf, branch;
-    uint64_t blocks, last[MAX_HEIGHT], next[MAX_HEIGHT];
+    uint64_t blocks, next[MAX_HEIGHT];
+    _Bool seen_level[MAX_HEIGHT];
     unsigned char *visited, *previous, *expected_key, *expected_value;
     uint32_t path[MAX_HEIGHT];
 };
@@ -255,10 +256,9 @@ static int visit(struct reader *v, uint64_t index, uint64_t parent,
         return fail(r, TEMP_IMAGE_INVALID, "occupancy", "keys %u outside [%u,%u]", keys, min, maximum);
     if (number(metadata + 12, v->ptr) != parent)
         return fail(r, TEMP_IMAGE_INVALID, "parent", "incorrect parent index");
-    if (number(metadata + 12 + 2u * v->ptr, v->ptr) != v->last[level] ||
-        (v->last[level] && v->next[level] != index))
+    if (v->seen_level[level] && v->next[level] != index)
         return fail(r, TEMP_IMAGE_INVALID, "siblings", "sibling chain disagrees with child traversal");
-    v->last[level] = index;
+    v->seen_level[level] = 1;
     v->next[level] = number(metadata + 12 + v->ptr, v->ptr);
     if (v->shape && keys != shape_keys(&v->index, v->path, depth, maximum))
         return fail(r, TEMP_IMAGE_INVALID, "shape", "node occupancy differs from exact fixture");
@@ -442,7 +442,6 @@ static int build(struct writer *w, uint64_t parent, uint32_t depth,
     if (block == NULL || child_min == NULL) { fail(r, TEMP_IMAGE_RESOURCE, "allocation", "cannot allocate output node"); goto done; }
     put(block, 1, 2); put(block + 2, level, 2); put(block + 4, keys, 4);
     put(block + 12, parent, w->ptr);
-    put(block + 12 + 2u * w->ptr, w->last[level], w->ptr);
     if (w->last[level]) {
         put(pointer, *index, w->ptr);
         if (write_at(w, w->last[level], 12 + w->ptr, pointer, w->ptr)) goto done;

@@ -170,7 +170,7 @@ temp_gen [--dir DIR] [--norm] [--node-size N]
 Builds, or reuses, a tree of `LAY_CNT` levels:
 `LAY_CNT` 1 is a single leaf, keys are `ST, ST + INTERVAL, ...` laid down left to
 right, every value is the key times two, unspecified nodes are full, and every
-level forms one global doubly linked list.
+level forms a single forward chain through `next`.
 
 | Option | Meaning |
 | --- | --- |
@@ -365,10 +365,11 @@ temp_verify [--lay-cnt N] [--st S] [--interval I]
 Loads every `TEMPLATE` with `bptr_load(path, 256, &cmp_i64)` and walks it with
 `temp_verify` inside the `RUN_TEST` frame its assertions need.  The check
 covers the height, the root, the record and node counts, the leaf layer (one
-global chain, `prev`/`next`/`parent`, occupancy, every key against the
+global chain, `next` and `parent`, occupancy, every key against the
 `ST`/`INTERVAL` lattice, every value against `key * 2`) and every internal layer
-(chain from both ends, `flags`, `level`, parent/child ownership, occupancy,
-separator keys). The root's parent must be zero, including a single-leaf root.
+(`flags`, `level`, parent/child ownership, occupancy, separator keys).
+Each level's `next` links must follow child order across parent boundaries
+and terminate at zero. The root's parent must be zero, including a single-leaf root.
 Every other internal node must have an internal parent one level above it,
 whose child array references that node exactly once. Every child reference of
 an internal node, including child 0, must point to a node whose parent points

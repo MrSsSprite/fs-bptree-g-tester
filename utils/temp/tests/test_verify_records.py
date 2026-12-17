@@ -17,11 +17,11 @@ INTERVAL = 5
 ORIGINAL_KEYS = [-11, -6, -1, 4]
 
 
-def node(normal, level, keys, values, parent=0, previous=0, following=0):
+def node(normal, level, keys, values, parent=0, following=0):
     block = bytearray(NODE_SIZE)
     pointer = "Q" if normal else "I"
     struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
-    struct.pack_into("=" + pointer * 3, block, 12, parent, following, previous)
+    struct.pack_into("=" + pointer * 2, block, 12, parent, following)
     struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
     value_type = pointer if level else "q"
     struct.pack_into("=" + value_type * len(values), block,
@@ -52,7 +52,6 @@ class VerifierRecords(unittest.TestCase):
             blocks.append(node(
                 normal, 0, keys, [key * 2 for key in keys],
                 parent=1 if len(leaves) == 2 else 0,
-                previous=2 if index else 0,
                 following=3 if len(leaves) == 2 and index == 0 else 0,
             ))
         path = self.root / "image.bptr"

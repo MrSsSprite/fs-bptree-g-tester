@@ -82,9 +82,8 @@ def encode(document, root, free=0):
         layer = layers[level]
         at = layer.index(index)
         struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
-        struct.pack_into("=" + pointer * 3, block, 12, parent,
-                         layer[at + 1] if at + 1 < len(layer) else 0,
-                         layer[at - 1] if at else 0)
+        struct.pack_into("=" + pointer * 2, block, 12, parent,
+                         layer[at + 1] if at + 1 < len(layer) else 0)
         payload = b"".join(keys + values)
         assert len(payload) <= 64
         block[64:64 + len(payload)] = payload
@@ -238,6 +237,17 @@ class ManifestTests(unittest.TestCase):
                 root = Node(children=[Node(records[:left]), Node(records[left:])])
                 self.verify(document, encode(document, root), 1)
 
+    def test_unused_node_metadata_is_ignored(self):
+        for lite in (False, True):
+            with self.subTest(lite=lite):
+                records = pairs(6)
+                document = spec(records, lite)
+                data = encode(document, Node(children=[Node(records[:3]), Node(records[3:])]))
+                end = 12 + 2 * (4 if lite else 8)
+                for block in range(128, len(data), 128):
+                    data[block + end:block + 64] = b"\xa5" * (64 - end)
+                self.verify(document, data)
+
     def test_corrupt_structure_and_extents(self):
         for lite in (False, True):
             document = spec(pairs(6), lite)
@@ -250,7 +260,7 @@ class ManifestTests(unittest.TestCase):
                 (128 + 4, "I", 0xffffffff), (128 + 72, pointer, 1),
                 (128 + 72 + width, pointer, 2),
                 (256 + 12, pointer, 3), (256 + 12 + width, pointer, 2),
-                (384 + 12 + 2 * width, pointer, 0), (128 + 64, "q", 999),
+                (384 + 12 + width, pointer, 2), (128 + 64, "q", 999),
                 (128, "H", 0), (128, "H", 3), (256, "H", 0), (256, "H", 3),
                 (256 + 2, "H", 1)]:
                 altered = bytearray(data)
