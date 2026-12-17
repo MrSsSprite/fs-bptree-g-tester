@@ -91,7 +91,7 @@ int insert_model_add(struct insert_model *model, const void *key,
 
 struct snapshot
 {
-   bptr_node_t index, parent, prev, next;
+   bptr_node_t index, parent, next;
    uint32_t count;
    uint32_t level;
    size_t first_child;
@@ -203,7 +203,6 @@ static int capture(struct observer *observer, size_t position,
       return status;
     }
    copy->count = node->key_count;
-   copy->prev = node->prev;
    copy->next = node->next;
    pointer_bytes = tree->is_lite ? 4 : 8;
    key_bytes = copy->count * observer->model->key_size;
@@ -363,19 +362,14 @@ int insert_live_verify(struct bptr *tree, const struct insert_model *model,
    for (size_t i = 0; i < observer.count; i++)
     {
       struct snapshot *node = &observer.nodes[i];
-      bptr_node_t prev = i != 0 &&
-         observer.nodes[i - 1].level == node->level ?
-         observer.nodes[i - 1].index : 0;
       bptr_node_t next = i + 1 != observer.count &&
          observer.nodes[i + 1].level == node->level ?
          observer.nodes[i + 1].index : 0;
-      if (node->prev != prev || node->next != next)
+      if (node->next != next)
        {
          fail(&observer, "live node %" PRIuFAST64
-               " sibling links: expected prev %" PRIuFAST64
-               " next %" PRIuFAST64 ", actual prev %" PRIuFAST64
-               " next %" PRIuFAST64, node->index, prev, next,
-               node->prev, node->next);
+               " sibling links: expected next %" PRIuFAST64
+               ", actual next %" PRIuFAST64, node->index, next, node->next);
          goto cleanup;
        }
       if (node->level != 0) continue;

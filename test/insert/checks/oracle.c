@@ -198,7 +198,6 @@ static void graph_checks(_Bool lite)
     }
    nodes[1]->level = 1;
    nodes[2]->next = 3;
-   nodes[3]->prev = 2;
    memcpy(nodes[1]->keys, &ten, 8);
    memcpy(nodes[2]->keys, &one, 8);
    memcpy(nodes[3]->keys, &ten, 8);
@@ -270,15 +269,13 @@ static void graph_checks(_Bool lite)
    nodes[1]->next = 2;
    verify(&tree, &model, "sibling links");
    nodes[1]->next = 0;
-   nodes[2]->prev = 1;
+   nodes[2]->next = 2;
    verify(&tree, &model, "sibling links");
-   nodes[2]->prev = 0;
    nodes[2]->next = 0;
    verify(&tree, &model, "sibling links");
    nodes[2]->next = 3;
-   nodes[3]->prev = 0;
+   nodes[3]->next = 1;
    verify(&tree, &model, "sibling links");
-   nodes[3]->prev = 2;
    nodes[3]->next = 2;
    verify(&tree, &model, "sibling links");
    nodes[3]->next = 0;

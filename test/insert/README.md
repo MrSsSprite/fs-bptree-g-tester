@@ -60,8 +60,10 @@ the search implementation to decide where records should be. Each fetched
 node is copied into test-owned storage and its reference released before the
 next fetch. The observer checks complete record bytes and order against the
 model, metadata totals, legal occupancy, levels, separators, reciprocal
-parent/child ownership, and sibling chains. It also rejects duplicate or
-cyclic ownership. It does not explicitly flush a node or unload the tree.
+parent/child ownership, and forward sibling chains. Each `next` must match the
+following node in breadth-first order at that level, or zero at the end of
+the level. The observer also rejects duplicate or cyclic ownership. It does
+not explicitly flush a node or unload the tree.
 
 Most scenarios use a 4096-slot cache so their complete trees fit in memory.
 Their per-call live checks can inspect dirty state before a persistence
