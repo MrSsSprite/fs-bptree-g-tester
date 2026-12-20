@@ -7,6 +7,7 @@ TU_SRC_DIR := src
 SHAPE_SRC := ../../utils/temp/src/temp_shape.c
 SHAPE_OBJ := $(OBJ_DIR)/$(TARGET_NAME)/common/temp_shape.o
 PROGRESS_OBJ := $(OBJ_DIR)/test_util/progress.o
+CORE_HEADERS := $(wildcard $(SRC_DIR)/*.h $(CORE_DIR)/*.h)
 CPPFLAGS += -I$(ROOT_DIR)/utils/temp/src
 
 SRCS += main.c templates.c temp_split.c split_sampler.c tools.c
@@ -27,14 +28,44 @@ TEMPLATES_TEST_OBJS := $(OBJ_DIR)/$(TARGET_NAME)/checks/templates.o \
                        $(OBJ_DIR)/$(TARGET_NAME)/src/tools.o \
                        $(PROGRESS_OBJ) $(SHAPE_OBJ) $(UNITY_OBJ)
 
-.PHONY: all check clean
+ROLLBACK_TEST := $(BIN_DIR)/node_split_rollback
+ROLLBACK_DIR := $(OBJ_DIR)/$(TARGET_NAME)/rollback
+INSERT_SRC := ../insert/src
+ROLLBACK_OBJS := $(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o bptr_node.o) \
+                 $(filter-out $(OBJ_DIR)/core/bptr_node.o,$(PREREQ_OBJS))
 
-all: $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST)
+.PHONY: all check check-rollback clean
 
-check: all
+all: $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST) $(ROLLBACK_TEST)
+
+check: all check-rollback
 	$(SAMPLER_TEST)
 	python3 checks/lifecycle.py $(LIFECYCLE_TEST)
 	python3 checks/templates.py $(TEMPLATES_TEST)
+
+check-rollback: $(ROLLBACK_TEST)
+	cd "$(ROOT_DIR)" && "$(ROLLBACK_TEST)"
+
+$(ROLLBACK_TEST): $(ROLLBACK_OBJS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+# Redirect calls only in this private node object. The wrappers call the real
+# cache and I/O objects, including during rollback. No linker --wrap required.
+$(ROLLBACK_DIR)/bptr_node.o: $(SRC_DIR)/bptr_node.c $(CORE_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Dbptr_io_fread_node=split_read \
+	    -Dbptr_node_fetch=split_fetch -c $< -o $@
+
+$(ROLLBACK_DIR)/rollback.o: checks/rollback.c
+$(ROLLBACK_DIR)/harness.o: $(INSERT_SRC)/harness.c
+$(ROLLBACK_DIR)/oracle.o: $(INSERT_SRC)/oracle.c
+$(ROLLBACK_DIR)/temp_image.o: ../../utils/temp/src/temp_image.c
+$(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o): \
+    $(INSERT_SRC)/harness.h $(INSERT_SRC)/oracle.h $(TEST_HELPER_DIR)/progress.h \
+    $(wildcard ../../utils/temp/src/*.h) $(CORE_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -I$(INSERT_SRC) -c $(filter %.c,$^) -o $@
 
 $(SAMPLER_TEST): $(SAMPLER_TEST_OBJS)
 	@mkdir -p $(@D)
@@ -56,9 +87,11 @@ $(SHAPE_OBJ): $(SHAPE_SRC) ../../utils/temp/src/temp_shape.h ../../utils/temp/sr
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/$(TARGET_NAME)/%.o: %.c src/templates.h src/tools.h src/split_sampler.h $(TEST_HELPER_DIR)/progress.h ../../utils/temp/src/temp_shape.h
+# A submodule update can change struct bptr_node without touching the runner.
+$(CORE_OBJS): $(CORE_HEADERS)
+$(OBJ_DIR)/$(TARGET_NAME)/%.o: %.c src/templates.h src/tools.h src/split_sampler.h $(TEST_HELPER_DIR)/progress.h ../../utils/temp/src/temp_shape.h $(CORE_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 
 clean:
-	rm -rf $(OBJ_DIR)/$(TARGET_NAME) $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST)
+	rm -rf $(OBJ_DIR)/$(TARGET_NAME) $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST) $(ROLLBACK_TEST)
