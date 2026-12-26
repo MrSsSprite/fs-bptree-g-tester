@@ -47,6 +47,27 @@ def check_groups(groups):
         raise ValueError(f"missing or repeated insertion groups (missing {sorted(missing)})")
 
 
+def check_insert_totals(program, output, groups, registrations):
+    lines = [line for line in output.splitlines() if line.startswith("insert: ")]
+    pattern = (r"insert: (\d+) cases, (\d+) operations \((\d+) inserted, "
+               r"(\d+) duplicates, (\d+) expected errors\), "
+               r"(\d+) live checks, (\d+) checkpoints")
+    match = re.fullmatch(pattern, lines[0]) if len(lines) == 1 else None
+    if not match:
+        raise ValueError("missing, incomplete or repeated insertion totals")
+
+    cases, ops, inserted, duplicates, errors, live, saved = map(int, match.groups())
+    if cases < registrations or ops < registrations or ops != inserted + duplicates + errors:
+        raise ValueError("inconsistent insertion totals")
+    probes = {"cache-errors", "io-errors"}
+    if program == "node_split_rollback" or set(groups) & probes:
+        if not errors:
+            raise ValueError("no expected errors exercised")
+    if program == "node_split_rollback" or set(groups) - probes:
+        if not (inserted and live and saved):
+            raise ValueError("missing successful insertion, live check or checkpoint")
+
+
 def validate(program, output, fixtures=(), groups=()):
     """Require the expected work even if the process exited successfully."""
     if program == "search":
@@ -63,6 +84,7 @@ def validate(program, output, fixtures=(), groups=()):
     summaries = re.findall(r"^\d+ Tests .*", output, re.M)
     passed = re.findall(r"^.+:\d+:([^:\n]+):PASS$", output, re.M)
     if (not names or [s.strip() for s in summaries] != [summary]
+            or output.splitlines().count("OK") != 1
             or "skip " in output or ":FAIL" in output
             or Counter(passed) != Counter(names)):
         raise ValueError(f"expected {summary} with all registered cases")
@@ -80,8 +102,7 @@ def validate(program, output, fixtures=(), groups=()):
         if not expected or Counter(actual) != Counter(expected):
             raise ValueError(f"incorrect template workloads, expected {expected}")
     if program in ("insert", "node_split_rollback"):
-        if not re.search(r"^insert: [1-9]\d* cases, [1-9]\d* operations ", output, re.M):
-            raise ValueError("missing insertion workload")
+        check_insert_totals(program, output, groups, len(names))
     return summary
 
 
