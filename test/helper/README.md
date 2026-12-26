@@ -9,6 +9,7 @@ source/header pair:
 | `progress.{c,h}` | Live terminal progress, log verdicts and line termination. |
 | `test_bptr_setup.{c,h}` | Fixture paths and Unity-asserting tree creation. |
 | `test_bptr_temp.{c,h}` | Tree parameter matrices used by cache and flush tests. |
+| `node_layout.h` | Independent capacity, occupancy and alignment checks. |
 | `test_util.h` | Umbrella header for all three helpers. |
 
 Include a specific header, such as `progress.h`, or include `test_util.h`.

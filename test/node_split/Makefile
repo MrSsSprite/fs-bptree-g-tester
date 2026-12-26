@@ -63,6 +63,7 @@ $(ROLLBACK_DIR)/oracle.o: $(INSERT_SRC)/oracle.c
 $(ROLLBACK_DIR)/temp_image.o: ../../utils/temp/src/temp_image.c
 $(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o): \
     $(INSERT_SRC)/harness.h $(INSERT_SRC)/oracle.h $(TEST_HELPER_DIR)/progress.h \
+    $(TEST_HELPER_DIR)/node_layout.h \
     $(wildcard ../../utils/temp/src/*.h) $(CORE_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I$(INSERT_SRC) -c $(filter %.c,$^) -o $@

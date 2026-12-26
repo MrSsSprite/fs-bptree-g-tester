@@ -20,7 +20,7 @@ $(TARGET): $(UNIT_OBJS) $(IMAGE_OBJ) $(PREREQ_OBJS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(UNIT_OBJ_DIR)/src/%.o: src/%.c $(wildcard src/*.h) $(wildcard $(CORE_DIR)/*.h) $(wildcard $(SRC_DIR)/*.h)
+$(UNIT_OBJ_DIR)/src/%.o: src/%.c $(wildcard src/*.h) $(TEST_HELPER_DIR)/node_layout.h $(wildcard $(CORE_DIR)/*.h) $(wildcard $(SRC_DIR)/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
 
@@ -28,7 +28,7 @@ $(IMAGE_OBJ): ../../utils/temp/src/temp_image.c $(wildcard ../../utils/temp/src/
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) -c $< -o $@
 
-$(ORACLE_CHECK): checks/oracle.c src/oracle.c src/oracle.h
+$(ORACLE_CHECK): checks/oracle.c src/oracle.c src/oracle.h $(TEST_HELPER_DIR)/node_layout.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(UNIT_FLAGS) $(CPPFLAGS) checks/oracle.c src/oracle.c -o $@
 

@@ -7,6 +7,7 @@
 #include "bptr_cache.h"
 #include "test_bptr_temp.h"
 #include "test_bptr_setup.h"
+#include "node_layout.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -101,26 +102,9 @@ void test_bptr_flush_node_and_header(void)
 /*---------------------------- Private Functions -----------------------------*/
 static void _bptr_node_md_check(const struct bptr *bptr)
 {
-   struct bptr expected = { 0 };
-   expected.is_lite = bptr->is_lite;
-   expected.node_size = bptr->node_size;
-   expected.key_size = bptr->key_size;
-   expected.value_size = bptr->value_size;
-
-   TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_SUCCESS, _bptr_node_md_set(&expected),
-                                 "_bptr_node_md_set failure");
-   for (size_t i = 0; i < 2; i++)
-    {
-      TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected.node_md[i].low,
-                                       bptr->node_md[i].low,
-                                       "node_md low mismatch");
-      TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected.node_md[i].up,
-                                       bptr->node_md[i].up,
-                                       "node_md up mismatch");
-      TEST_ASSERT_EQUAL_UINT64_MESSAGE((uint64_t)expected.node_md[i].vals_off,
-                                       (uint64_t)bptr->node_md[i].vals_off,
-                                       "node_md vals_off mismatch");
-    }
+   size_t leaf, branch;
+   const char *error = test_node_layout(bptr, &leaf, &branch);
+   TEST_ASSERT_NULL_MESSAGE(error, error);
 }
 
 
@@ -222,6 +206,22 @@ static void _verify_disk_node_meta(const char *path, uint32_t node_size,
 }
 
 
+/* Inspect only defined bytes. Read through a separate stream before
+ * bptr_load or a matching decoder defect can conceal a bad write. */
+static void check_bytes(const char *path, long offset, const void *expected,
+                        size_t length, const char *message)
+{
+   unsigned char actual[32];
+   TEST_ASSERT_TRUE(length <= sizeof actual);
+   FILE *file = fopen(path, "rb");
+   TEST_ASSERT_NOT_NULL(file);
+   int ok = fseek(file, offset, SEEK_SET) == 0 &&
+            fread(actual, 1, length, file) == length;
+   TEST_ASSERT_EQUAL_INT(0, fclose(file));
+   TEST_ASSERT_TRUE_MESSAGE(ok, message);
+   TEST_ASSERT_EQUAL_MEMORY_MESSAGE(expected, actual, length, message);
+}
+
 static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
 {
    struct bptr_temp template =
@@ -303,6 +303,24 @@ static void _run_flush_node_and_header(_Bool is_lite, const char *fnm)
    _verify_disk_node_meta(path, template.node_sz, is_lite, brch_idx,
                           BPTR_NODE_FLAG_VALID, 1, 1,
                           0, brch_next);
+   uint64_t records = 2;
+   uint32_t height = 2;
+   check_bytes(path, 16, &records, sizeof records, "disk record count");
+   check_bytes(path, 24, &height, sizeof height, "disk height");
+   long leaf_data = (long)(leaf_idx * template.node_sz + 64);
+   long branch_data = (long)(brch_idx * template.node_sz + 64);
+   check_bytes(path, leaf_data, leaf_keys, sizeof leaf_keys, "disk leaf keys");
+   check_bytes(path, leaf_data + sizeof leaf_keys, leaf_vals, sizeof leaf_vals,
+               "disk leaf values");
+   check_bytes(path, branch_data, &brch_key, sizeof brch_key, "disk branch key");
+   for (size_t i = 0; i < 2; i++) {
+      uint32_t narrow = (uint32_t)brch_children[i];
+      uint64_t wide = brch_children[i];
+      size_t width = is_lite ? sizeof narrow : sizeof wide;
+      check_bytes(path, branch_data + sizeof brch_key + i * width,
+                  is_lite ? (const void *)&narrow : (const void *)&wide,
+                  width, "disk branch children");
+   }
 
    /* Reload tree and verify header + nodes via bptr_load & bptr_node_fetch */
    bptr = bptr_load(path, template.cache_cap, template.cmp);

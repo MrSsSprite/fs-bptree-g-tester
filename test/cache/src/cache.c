@@ -7,6 +7,7 @@
 #include "bptr_cache.h"
 #include "test_bptr_temp.h"
 #include "test_bptr_setup.h"
+#include "node_layout.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -182,6 +183,23 @@ void test_cache_data_persistence(void)
                                  "flush node A failed");
    TEST_ASSERT_FALSE_MESSAGE(node_a->is_dirty,
                              "is_dirty should be cleared after flush");
+   /* Read before eviction or close can repair an omitted write. Check the
+    * packed payload independently of the library's in-memory offsets. */
+   {
+      char path[256];
+      _bptr_path(path, sizeof path, template.fnm);
+      FILE *file = fopen(path, "rb");
+      TEST_ASSERT_NOT_NULL(file);
+      unsigned char payload[sizeof a_keys + sizeof a_vals];
+      int read_ok = fseek(file, (long)(a_idx * template.node_sz + 64), SEEK_SET) == 0 &&
+                    fread(payload, 1, sizeof payload, file) == sizeof payload;
+      TEST_ASSERT_EQUAL_INT(0, fclose(file));
+      TEST_ASSERT_TRUE_MESSAGE(read_ok, "explicit flush did not write the payload");
+      TEST_ASSERT_EQUAL_MEMORY_MESSAGE(a_keys, payload, sizeof a_keys,
+                                       "explicit flush keys");
+      TEST_ASSERT_EQUAL_MEMORY_MESSAGE(a_vals, payload + sizeof a_keys, sizeof a_vals,
+                                       "explicit flush values");
+   }
    puts("done.");
 
    // Release A (refcount 2→1, INACTIVE, oldest in eviction queue)
@@ -339,6 +357,7 @@ void test_cache_capacity_boundaries(void)
 
    printf("\t\t  capacity=0...");
    _bptr_path(path, sizeof(path), "cache_bound_0.bptr");
+   bptr_errno = 0;
    bptr = bptr_init(path, 1, BPTR_NODE_BYTE_DEFAULT,
                     sizeof(uint32_t), sizeof(uint32_t),
                     0, cmp_u32_local);
@@ -350,6 +369,7 @@ void test_cache_capacity_boundaries(void)
    puts("passed.");
 
    printf("\t\t  capacity=1...");
+   bptr_errno = 0;
    bptr = bptr_init(path, 1, BPTR_NODE_BYTE_DEFAULT,
                     sizeof(uint32_t), sizeof(uint32_t),
                     1, cmp_u32_local);
@@ -373,6 +393,7 @@ void test_cache_capacity_boundaries(void)
       _bptr_path(path, sizeof(path), valid_tmpl.fnm);
 
       printf("\t\t  bptr_load capacity=0...");
+      bptr_errno = 0;
       bptr = bptr_load(path, 0, cmp_u32_local);
       TEST_ASSERT_NULL_MESSAGE(bptr,
                                "bptr_load(cache_cap=0) should return NULL");
@@ -381,6 +402,7 @@ void test_cache_capacity_boundaries(void)
       puts("passed.");
 
       printf("\t\t  bptr_load capacity=1...");
+      bptr_errno = 0;
       bptr = bptr_load(path, 1, cmp_u32_local);
       TEST_ASSERT_NULL_MESSAGE(bptr,
                                "bptr_load(cache_cap=1) should return NULL (< MIN)");
@@ -401,6 +423,17 @@ void test_cache_capacity_boundaries(void)
       printf("\t\t  Creating tree with cache_cap=2...");
       bptr = _bptr_create(&template);
       TEST_ASSERT_NOT_NULL(bptr->cache);
+      bptr_errno = 0;
+      TEST_ASSERT_NULL_MESSAGE(bptr_node_fetch(bptr, 0), "zero index accepted");
+      TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_FN_INPUT, bptr_errno, "zero index error");
+
+      /* Produce a valid cold target, separating cache exhaustion from a
+       * request beyond the file. Two newer pins displace this node. */
+      node3 = bptr_node_new(bptr, 0);
+      TEST_ASSERT_NOT_NULL(node3);
+      bptr_node_t cold = node3->node_idx;
+      node3->next = 0;
+      bptr_node_unload(bptr, node3);
       puts("done.");
 
       // Pin 2 nodes (both ACTIVE, pool fully occupied, no evictable)
@@ -426,7 +459,8 @@ void test_cache_capacity_boundaries(void)
 
       // Attempt to fetch a non-cached node — should fail with CACHE_FULL
       printf("\t\t  Fetching non-cached node_idx (expect BPTR_E_CACHE_FULL)...");
-      node3 = bptr_node_fetch(bptr, 999);
+      bptr_errno = 0;
+      node3 = bptr_node_fetch(bptr, cold);
       TEST_ASSERT_NULL_MESSAGE(node3,
                                "fetch should return NULL when cache full");
       TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_CACHE_FULL, bptr_errno,
@@ -435,6 +469,7 @@ void test_cache_capacity_boundaries(void)
 
       // Attempt to create another node while all slots are pinned — should fail with CACHE_FULL
       printf("\t\t  Creating node 3 while full (expect BPTR_E_CACHE_FULL)...");
+      bptr_errno = 0;
       node3 = bptr_node_new(bptr, 0);
       TEST_ASSERT_NULL_MESSAGE(node3,
                                "bptr_node_new should return NULL when cache full");
@@ -445,6 +480,11 @@ void test_cache_capacity_boundaries(void)
       // Cleanup
       printf("\t\t  Cleaning up...");
       bptr_node_unload(bptr, node1);
+      node3 = bptr_node_fetch(bptr, cold);
+      TEST_ASSERT_NOT_NULL_MESSAGE(node3, "released slot unavailable after cache hit");
+      TEST_ASSERT_EQUAL_UINT64(cold, node3->node_idx);
+      TEST_ASSERT_EQUAL_UINT16(0, node3->level);
+      bptr_node_unload(bptr, node3);
       bptr_node_unload(bptr, node2);
       TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_SUCCESS, bptr_unload(bptr),
                                     "bptr_unload failure");
@@ -482,26 +522,9 @@ static void bptr_cleanup_file(const char *fnm)
 
 static void assert_node_md_matches(const struct bptr *bptr)
 {
-   struct bptr expected = { 0 };
-   expected.is_lite = bptr->is_lite;
-   expected.node_size = bptr->node_size;
-   expected.key_size = bptr->key_size;
-   expected.value_size = bptr->value_size;
-
-   TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_SUCCESS, _bptr_node_md_set(&expected),
-                                 "_bptr_node_md_set failed on valid template");
-   for (size_t i = 0; i < 2; i++)
-    {
-      TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected.node_md[i].low,
-                                       bptr->node_md[i].low,
-                                       "node_md low mismatch");
-      TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected.node_md[i].up,
-                                       bptr->node_md[i].up,
-                                       "node_md up mismatch");
-      TEST_ASSERT_EQUAL_UINT64_MESSAGE((uint64_t)expected.node_md[i].vals_off,
-                                       (uint64_t)bptr->node_md[i].vals_off,
-                                       "node_md vals_off mismatch");
-    }
+   size_t leaf, branch;
+   const char *error = test_node_layout(bptr, &leaf, &branch);
+   TEST_ASSERT_NULL_MESSAGE(error, error);
 }
 
 
