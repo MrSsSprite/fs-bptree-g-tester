@@ -9,7 +9,10 @@ existing parent and a cascade absorbed below the root.
 The template runner calls the internal split function directly using
 `BPTR_TESTING` from `config.mk` and the declaration in `src/bptr_static.h`.
 The separate rollback runner uses `bptr_insert` to exercise the full error
-return path. It builds its own fixtures.
+return path. It also calls `bptr_node_split` directly on a non-full leaf
+and on full leaves with exact, replacement and comparator-equivalent
+duplicate inputs. A rejection must return zero, report `BPTR_E_FN_INPUT`,
+and preserve the mapping and tree metadata live and after reopening.
 
 ## Split rollback
 
@@ -135,9 +138,8 @@ expected to test something.
 Exit code is the number of failed Unity assertions (`UNITY_END()`), `0` when
 everything passed; a template or tool problem found before the cases is
 `EXIT_FAILURE` (`1`).  A run over prepared templates reports **2 cases, 0
-failures**: the template guard and the split case.  The guard is the first case,
-but Unity continues after a failed case, so the guard is not a gate: a rejected
-template still reaches the split case. The run's exit code is the verdict.
+failures** for the template guard and the split case. If the guard rejects
+an image, the runner exits with a failure before making any split copies.
 
 The runner captures what every tool it spawns prints, on both streams, and
 replays the capture on stderr **only when that tool fails**.  A passing run is
@@ -155,8 +157,8 @@ prints both verdicts once every instance has been checked and removed:
 ```
 
 A redirected stdout is read as a log, so it never sees the live line -- it gets
-the verdict lines alone (13 lines for a directory holding the level-1 template,
-23 for the three of `bin/temp_gen`'s easy layouts).  A live line wider than the
+the verdicts and the number of verified splits for each template.
+A live line wider than the
 terminal is clipped from the left behind a `...`, which keeps the instance name,
 the key and the position in view; the verdict lines are never clipped, so a very
 narrow terminal wraps them rather than losing the phase they name.  When a phase
@@ -286,10 +288,12 @@ instance image at a time. Verification failure preserves that image and stops
 the split case; removal failure also stops it before another copy. A retry
 removes a stale instance when it reaches that same instance name.
 
-The verifier checks the entire file, including untouched nodes. The in-memory
-assertions cover the split result, totals and stopping ancestors; complete
-structural verification runs after persistence. A defect normalized by the flush
-can escape that persisted check. The runner captures the tool's output and replays it on stderr only when
+Before unloading, the runner checks the input buffers, both leaf payloads,
+the previous successor, totals and stopping ancestors. Given N records
+including the new one, the original leaf must retain the lower ceil(N/2)
+records and its sibling must hold the upper floor(N/2). The persisted
+verifier checks the whole tree, including untouched nodes.
+The runner captures the tool's output and replays it on stderr only when
 the tool fails. Progress names the operation, instance, key and sample number;
 a redirected run prints the failing turn before the assertion message.
 
@@ -399,9 +403,11 @@ before copying. Existing template and instance directories are left untouched.
 - The verifier calculates the original record, node and leaf totals independently
   and checks final node totals against both the header and the traversal.
 
-Not checked: checksums (`checksum` is not implemented by the library), the free
-list, and the exact size of the two nodes a split produces (a B+tree split that
-distributed the keys differently would still be a valid tree).
+The file verifier leaves checksums, free lists and exact split sizes
+unchecked. The direct split test enforces the leaf distribution in memory.
+Run `python3 test/adversaries/check.py node_split node_split_rollback`
+after building to exercise the live and rejection checks with deliberate
+faults in isolated test binaries.
 
 ## Template runner limits
 

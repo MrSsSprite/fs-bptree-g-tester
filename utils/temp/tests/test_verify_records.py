@@ -102,6 +102,24 @@ class VerifierRecords(unittest.TestCase):
                     result = self.verify(self.image(normal, leaves, 5), key)
                     self.assertEqual(result.returncode, 0, result)
 
+    def test_inserted_value_and_position(self):
+        for normal in (False, True):
+            with self.subTest(normal=normal):
+                path = self.image(normal, [[-11, -6, -3], [-1, 4]], 5)
+                control = self.verify(path, -3)
+                self.assertEqual(control.returncode, 0, control)
+
+                # The first leaf has three keys. Change only its third value.
+                image = bytearray(path.read_bytes())
+                offset = 2 * NODE_SIZE + 64 + 3 * 8 + 2 * 8
+                struct.pack_into("=q", image, offset, -5)
+                path.write_bytes(image)
+                self.assert_rejected(path, "leaf val not match", -3)
+
+                # Keep every pair and the order of the four original records.
+                misplaced = self.image(normal, [[-11, -3, -6], [-1, 4]], 5)
+                self.assert_rejected(misplaced, "incorrect key insert location", -3)
+
     def test_duplicate_in_first_or_later_leaf(self):
         cases = [(-13, [[-13, -13, -11], [-6, -1, 4]]),
                  (7, [[-11, -6], [-1, 4, 7, 7]])]

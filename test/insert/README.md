@@ -129,8 +129,9 @@ post-error mapping with the previous state, or infer a successful retry policy
 from the public contract. Intentionally truncated images are discarded after
 their expected failures. The minimum-cache success scenarios avoid assuming
 that a cache of two can support arbitrary split cascades.
-Reacquiring cache slots after a deliberately blocked search is a supplementary
-reference-lifecycle check, rather than a generic post-error usability guarantee.
+After each cache failure, the probe pins two different leaves that were
+outside the blocked path. An injected extra reference to an original pin
+must prevent this and fail the checker.
 Failure injection and fixtures containing deleted/free blocks are deferred;
 the existing deterministic resource-error probes remain in place.
 
@@ -194,7 +195,9 @@ every transient cache defect.
 `check-oracle` runs 88 isolated reference-model and live-observer observations,
 including deliberately malformed hand-built graphs and reference balancing.
 `check-harness` also checks CLI validation, successful-case cleanup, preservation
-of unrelated files, seed replay, and diagnostic artifacts. It compiles separate
+of unrelated files, complete binary workload replay, and diagnostic artifacts.
+It counts successful inserts and duplicate retries between observations for
+each batch and rejects an extra read after the first insert. It compiles separate
 tester objects that redirect public calls through test-owned adversaries;
 existing core objects remain untouched. The adversaries cover wrong return
 codes, falsely successful duplicates, caller-buffer writes, live count/value

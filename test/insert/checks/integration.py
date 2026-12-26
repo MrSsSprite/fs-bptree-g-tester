@@ -200,8 +200,10 @@ def adversary(binary, parent, mode, group="permutations", layout="normal", seed=
     case = Path(retained[0])
     assert case.parent == directory and case.is_dir(), (case, directory)
     assert list(directory.glob("run-*")) == [case], list(directory.iterdir())
-    assert {path.name for path in case.iterdir()} == {
-        "instance.bptr", "operations.jsonl", "expected.json", "failure.txt"}
+    files = {"instance.bptr", "operations.jsonl", "expected.json", "failure.txt"}
+    if group == "cache-errors":
+        files.add("initial.json")
+    assert {path.name for path in case.iterdir()} == files
     events = [json.loads(line) for line in (case / "operations.jsonl").read_text().splitlines()]
     expected = json.loads((case / "expected.json").read_text())
     failure = (case / "failure.txt").read_text()
@@ -221,6 +223,7 @@ def mutation_checks(binary, parent):
         ("live-value", "value byte", 1, "permutations"),
         ("caller-write", "modified caller input bytes", 1, "ownership"),
         ("persist-value", "persisted", 8, "permutations"),
+        ("leak-pin", "failure probe cannot pin node", 1, "cache-errors"),
     ]
     for layout in ("normal", "lite"):
         for mode, diagnostic, operations, group in cases:
@@ -242,17 +245,35 @@ def mutation_checks(binary, parent):
 def replay_checks(binary, parent):
     sequences = []
     for ordinal, seed in enumerate((12345, 12345, 54321)):
-        container = parent / f"replay-{ordinal}"
-        container.mkdir()
-        _, events, _, _, _ = adversary(binary, container, "success-noop", "binary",
-                                       "normal", seed)
-        sequences.append(events)
-    assert sequences[0] == sequences[1], sequences
-    first = [(event.get("key_hex"), event.get("value_hex")) for event in sequences[0][1:]]
-    changed = [(event.get("key_hex"), event.get("value_hex")) for event in sequences[2][1:]]
-    assert first != changed, (first, changed)
-    print("insert harness: identical seeds replay; changed seeds alter attempted records: PASS",
-          flush=True)
+        work, directory, before = prepare_work(parent, f"replay-{ordinal}")
+        trace = work / "trace.jsonl"
+        run([binary, "--case", "binary", "--layout", "normal", "--seed", seed,
+             "--work-dir", directory], cwd=work,
+            env=dict(os.environ, INSERT_CHECK_TRACE=str(trace)))
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        attempts = [(e["case"], e["input"], e["status"]) for e in events
+                    if e["event"] == "return"]
+        assert len(attempts) == 8 * (64 + 64)
+        sequences.append(attempts)
+        preserved(directory, before)
+    assert sequences[0] == sequences[1]
+    assert sequences[0] != sequences[2] and sorted(sequences[0]) == sorted(sequences[2])
+    print("insert harness: complete seeded binary replay: PASS", flush=True)
+
+
+def batch_sizes(events):
+    batches = {}
+    fresh = duplicates = 0
+    for e in events:
+        if e["event"] == "return":
+            assert e["status"] in (0, -4)
+            fresh += e["status"] == 0
+            duplicates += e["status"] == -4
+        elif e["event"] in ("observe", "close", "load") and (fresh or duplicates):
+            batches.setdefault(e["case"], []).append((fresh, duplicates))
+            fresh = duplicates = 0
+    assert not fresh and not duplicates
+    return batches
 
 
 def extension_checks(binary, parent):
@@ -274,16 +295,14 @@ def extension_checks(binary, parent):
             assert sum(e["event"] == "insert" and e["case"].startswith("two-insert-")
                        for e in events) == 4
         if group == "batches":
-            # Count uninterrupted insertion calls between tester reads/closes.
-            longest = current = 0
-            for event in events:
-                if event["event"] == "insert":
-                    current += 1
-                    longest = max(longest, current)
-                elif event["event"] in ("observe", "close", "load"):
-                    current = 0
-            assert longest >= 192, longest
-            assert {e["cache"] for e in events} == {16, 4096}
+            expected = {f"batch-{lite}-cache{cache}-order{mode}":
+                        [(48, 7)] * 4 + [(0, 192)]
+                        for lite in (0, 1) for cache in (16, 4096) for mode in range(3)}
+            assert batch_sizes(events) == expected, batch_sizes(events)
+            # An early observer must fail even with all 192 final duplicates.
+            first = next(i for i, e in enumerate(events) if e["event"] == "return")
+            events.insert(first + 1, dict(events[first], event="observe"))
+            assert batch_sizes(events) != expected
         if group == "instances":
             live, reloaded_with_peer = set(), 0
             for event in events:

@@ -1,4 +1,5 @@
 #include "oracle.h"
+#include "node_layout.h"
 #include "bptr_internal.h"
 #include "bptr_node.h"
 
@@ -256,39 +257,8 @@ static int capture(struct observer *observer, size_t position,
 static int check_node_md(struct observer *observer, size_t *leaf_capacity,
                          size_t *branch_capacity)
 {
-   struct bptr *tree = observer->tree;
-   const struct insert_model *model = observer->model;
-   size_t pointer_bytes = tree->is_lite ? BPTR_LITE_PTR_BYTE : BPTR_NORM_PTR_BYTE;
-   struct bptr expected = {0};
-
-   if (tree->node_size < BPTR_NODE_METADATA_BYTE + pointer_bytes ||
-       tree->node_size > UINT32_MAX)
-      return fail(observer, "live tree has impossible geometry or height");
-   *leaf_capacity = (tree->node_size - BPTR_NODE_METADATA_BYTE) /
-                    (model->key_size + model->value_size);
-   *branch_capacity = (tree->node_size - BPTR_NODE_METADATA_BYTE - pointer_bytes) /
-                      (model->key_size + pointer_bytes);
-   if (*leaf_capacity < 1 || *branch_capacity < 2)
-      return fail(observer, "live layout cannot hold a valid tree");
-   expected.is_lite = tree->is_lite;
-   expected.node_size = tree->node_size;
-   expected.key_size = tree->key_size;
-   expected.value_size = tree->value_size;
-   if (_bptr_node_md_set(&expected) != 0)
-      return fail(observer, "live layout cannot hold a valid tree");
-   for (size_t i = 0; i < 2; i++)
-      if (tree->node_md[i].low != expected.node_md[i].low ||
-          tree->node_md[i].up != expected.node_md[i].up ||
-          tree->node_md[i].vals_off != expected.node_md[i].vals_off)
-         return fail(observer, "live node_md[%zu] mismatch: expected "
-                     "(low=%" PRIuFAST32 ", up=%" PRIuFAST32 ", vals_off=%zu) "
-                     "actual (low=%" PRIuFAST32 ", up=%" PRIuFAST32
-                     ", vals_off=%zu)",
-                     i, expected.node_md[i].low, expected.node_md[i].up,
-                     expected.node_md[i].vals_off,
-                     tree->node_md[i].low, tree->node_md[i].up,
-                     tree->node_md[i].vals_off);
-   return 0;
+   const char *error = test_node_layout(observer->tree, leaf_capacity, branch_capacity);
+   return error ? fail(observer, "live %s", error) : 0;
 }
 
 int insert_live_verify(struct bptr *tree, const struct insert_model *model,

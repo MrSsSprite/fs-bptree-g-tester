@@ -35,7 +35,24 @@ static char active_name[96];
 
 static void run_group(void)
 {
+    struct insert_counts before, after;
+    insert_counts_read(&before);
     active_group->run();
+    insert_counts_read(&after);
+    TEST_ASSERT_TRUE_MESSAGE(after.cases > before.cases &&
+                             after.operations > before.operations,
+                             "insertion group ran no workload");
+    /* In the full profile one summary covers every layout and group. */
+    if (active_group->run == test_insert_cache_errors ||
+        active_group->run == test_insert_io_errors) {
+        TEST_ASSERT_TRUE_MESSAGE(after.errors > before.errors,
+                                 "resource probe exercised no errors");
+    } else {
+        TEST_ASSERT_TRUE_MESSAGE(after.inserted > before.inserted &&
+                                 after.live_checks > before.live_checks &&
+                                 after.checkpoints > before.checkpoints,
+                                 "missing successful insert, live check or checkpoint");
+    }
     progress_done("    %s: PASS", active_name);
 }
 

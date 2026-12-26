@@ -375,14 +375,45 @@ class ManifestTests(unittest.TestCase):
         compiler = shlex.split(os.environ.get("CC", "cc"))
         flags = shlex.split(os.environ.get("TEMP_PLUGIN_FLAGS", "-fPIC -dynamiclib" if sys.platform == "darwin" else "-fPIC -shared"))
         document = spec(pairs(1))
-        document["comparator"] = {"library": "bad.so", "id": "bad"}
-        source, module = self.work / "bad.c", self.work / "bad.so"
-        for body in ["int unused(void) { return 0; }",
-                     "const struct temp_comparator_descriptor_v1 *temp_comparator_v1(void) { return 0; }",
-                     "const struct temp_comparator_descriptor_v1 *temp_comparator_v1(void) { static const struct temp_comparator_descriptor_v1 d = {99, sizeof d, \"bad\", 8, 0, 0}; return &d; }"]:
-            source.write_text('#include "temp_compare.h"\n' + body)
-            subprocess.run([*compiler, *flags, "-I", str(SOURCE), str(source), "-o", str(module)], check=True, capture_output=True)
-            self.generate(document, 2)
+        document["initial_shape"] = {"height": 1, "node_keys": {"root": 1}}
+        document["comparator"] = {"library": "probe.so", "id": "test/probe/v1"}
+        source, module = self.work / "probe.c", self.work / "probe.so"
+        valid = """
+#include "temp_compare.h"
+#include <string.h>
+static int compare(const void *a, const void *b) { return memcmp(a, b, 8); }
+const struct temp_comparator_descriptor_v1 *temp_comparator_v1(void)
+{
+    static const struct temp_comparator_descriptor_v1 d = {
+        TEMP_COMPARATOR_ABI_V1, sizeof d, "test/probe/v1", 8, 0, compare
+    };
+    return &d;
+}
+"""
+
+        def compile_plugin(body):
+            source.write_text(body)
+            subprocess.run([*compiler, *flags, "-I", SOURCE, source, "-o", module],
+                           check=True, capture_output=True)
+
+        compile_plugin(valid)
+        path, _ = self.generate(document)
+        self.assertEqual(path.read_bytes(), encode(document, Node(pairs(1))))
+        for name, old, new, reason in [
+            ("symbol", "temp_comparator_v1(void)", "unused(void)", "missing temp_comparator_v1"),
+            ("null", "return &d", "return 0", "incompatible comparator ABI"),
+            ("version", "TEMP_COMPARATOR_ABI_V1", "99", "incompatible comparator ABI"),
+            ("size", "sizeof d", "1", "incompatible comparator ABI"),
+            ("width", "8, 0, compare", "7, 0, compare", "invalid comparator descriptor"),
+            ("reserved", "8, 0, compare", "8, 1, compare", "invalid comparator descriptor"),
+            ("callback", "0, compare", "0, NULL", "invalid comparator descriptor"),
+        ]:
+            with self.subTest(fault=name):
+                self.assertEqual(valid.count(old), 1)
+                compile_plugin(valid.replace(old, new))
+                path, report = self.generate(document, 2, name=f"{name}.bptr")
+                self.assertIn(reason, report["detail"])
+                self.assertFalse(path.exists())
 
     def test_invalid_manifests_and_json(self):
         document = spec(pairs(2))
@@ -402,11 +433,30 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(variant=variant):
                 self.generate(variant, 2)
                 self.assertFalse((self.work / "generated").exists())
-        path = self.work / "bad.json"
-        for data in [b'{"schema":1,"schema":1}', b'{"x": [1,]}', b'{"x":01}', b'{"x":"\\u0000"}',
-                     b'{"x":"\\ud800"}', b'{"x":"\xc0\x80"}', b'{}\0{}', b'[' * 66 + b']' * 66]:
-            path.write_bytes(data)
-            self.run_tool([GEN, "--json", "--spec", path, "--out", self.work / "bad.bptr"], 2)
+
+    def test_malformed_json_rejected_during_parsing(self):
+        document = spec(pairs(2))
+        document["initial_shape"] = {"height": 1, "node_keys": {"root": 2}}
+        raw = json.dumps(document, separators=(",", ":")).encode()
+        path = self.work / "spec.json"
+        path.write_bytes(raw)
+        self.run_tool([GEN, "--json", "--spec", path, "--out", self.work / "valid.bptr"])
+        output = self.work / "bad.bptr"
+        for name, data in [
+            ("duplicate", raw.replace(b'"schema":1', b'"schema":1,"schema":1')),
+            ("trailing comma", raw[:-1] + b',}'),
+            ("leading zero", raw.replace(b'"schema":1', b'"schema":01')),
+            ("escaped NUL", raw.replace(b'i64-asc', b'i64-asc\\u0000')),
+            ("surrogate", raw.replace(b'i64-asc', b'i64-asc\\ud800')),
+            ("invalid UTF-8", raw.replace(b'i64-asc', b'i64-asc\xc0\x80')),
+            ("trailing data", raw + b'\0{}'),
+            ("nesting", b'[' * 66 + b']' * 66),
+        ]:
+            with self.subTest(fault=name):
+                path.write_bytes(data)
+                report = self.run_tool([GEN, "--json", "--spec", path, "--out", output], 2)
+                self.assertTrue(report["detail"].startswith("JSON byte "), report)
+                self.assertFalse(output.exists())
 
     def test_manifest_size_boundary_and_unicode(self):
         document = spec(pairs(1))
@@ -437,17 +487,24 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(parent.read_bytes(), b"untouched")
         original = encode(document, Node(children=[Node(pairs(6)[:3]), Node(pairs(6)[3:])]))
         rng = random.Random(90210)
-        image = self.work / "mutant.bptr"
+        self.verify(document, original)
+        # This lite image has a 44-byte header, a one-key branch with
+        # two child pointers and two leaves with three records apiece.
+        # FORMAT.md excludes checksums and unused bytes from verification.
+        def checked_byte(index):
+            block, offset = divmod(index, 128)
+            if block == 0:
+                return offset < 44
+            payload_end = 80 if block == 1 else 112
+            return offset < 8 or 12 <= offset < 20 or 64 <= offset < payload_end
+
         for _ in range(100):
             mutated = bytearray(original)
             index = rng.randrange(len(mutated))
-            mutated[index] ^= 1 << rng.randrange(8)
-            image.write_bytes(mutated)
-            result = subprocess.run([str(VERIFY), "--json", "--expect", str(self.save(document)), str(image)],
-                                    capture_output=True, text=True, timeout=10)
-            self.assertIn(result.returncode, (0, 1), result)
-            self.assertEqual(json.loads(result.stdout)["status"], result.returncode)
-            self.assertEqual(image.read_bytes(), mutated)
+            bit = rng.randrange(8)
+            mutated[index] ^= 1 << bit
+            with self.subTest(index=index, bit=bit):
+                self.verify(document, mutated, int(checked_byte(index)))
 
     def test_fifo_images_are_rejected_without_blocking(self):
         document = spec(pairs(1))

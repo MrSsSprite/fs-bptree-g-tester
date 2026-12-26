@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <string.h>
 /*--------------------------- Private Includes END ---------------------------*/
 
 
@@ -77,6 +78,42 @@ static struct bptr_node *split_descend(struct bptr *self, int64_t key,
 
    return node;
 }
+
+/* Reconstruct the ordered record stream from the input lattice and gap.
+ * Both leaves are observed before unloading can repair a transient defect. */
+static void check_leaves(struct bptr *tree, struct bptr_node *left,
+                         bptr_node_t sibling, bptr_node_t successor,
+                         const struct template *tmpl, uint64_t first,
+                         uint64_t gap, int64_t key, int64_t value)
+{
+   struct bptr_node *right = bptr_node_fetch(tree, sibling);
+   TEST_ASSERT_NOT_NULL_MESSAGE(right, "cannot fetch split sibling");
+   TEST_ASSERT_EQUAL_UINT64_MESSAGE(sibling, right->node_idx, "wrong split sibling");
+   TEST_ASSERT_EQUAL_UINT64_MESSAGE(successor, right->next, "lost leaf successor");
+   uint32_t total = samples.lay.leaf_up; /* former capacity plus one */
+   uint32_t lower = total - total / 2;
+   TEST_ASSERT_EQUAL_UINT32_MESSAGE(lower, left->key_count, "left split occupancy");
+   TEST_ASSERT_EQUAL_UINT32_MESSAGE(total / 2, right->key_count, "right split occupancy");
+   TEST_ASSERT_EQUAL_UINT16(0, left->level);
+   TEST_ASSERT_EQUAL_UINT16(0, right->level);
+   TEST_ASSERT_EQUAL_UINT16(BPTR_NODE_FLAG_VALID, left->flags);
+   TEST_ASSERT_EQUAL_UINT16(BPTR_NODE_FLAG_VALID, right->flags);
+   for (uint32_t i = 0; i < total; ++i) {
+      struct bptr_node *leaf = i < lower ? left : right;
+      uint32_t slot = i < lower ? i : i - lower;
+      uint64_t ordinal = first + i;
+      __int128 original = (__int128)tmpl->st +
+         (__int128)(ordinal - (ordinal > gap)) * tmpl->interval;
+      int64_t want_key = ordinal == gap ? key : (int64_t)original;
+      int64_t want_val = ordinal == gap ? value : (int64_t)(original * 2);
+      int64_t got_key, got_val;
+      memcpy(&got_key, leaf->keys + sizeof got_key * slot, sizeof got_key);
+      memcpy(&got_val, bptr_leaf_vali(tree, leaf, slot), sizeof got_val);
+      TEST_ASSERT_EQUAL_INT64_MESSAGE(want_key, got_key, "live split key");
+      TEST_ASSERT_EQUAL_INT64_MESSAGE(want_val, got_val, "live split value");
+   }
+   bptr_node_unload(tree, right);
+}
 /*-------------------------- Private Functions END ---------------------------*/
 
 
@@ -102,7 +139,7 @@ void test_full_split(void)
       uint64_t node_count;
       _Bool is_lite;
       int sample_rc, unload_rc;
-      size_t gap_cnt;
+      size_t gap_cnt, verified = 0;
 
       /* An inserted key has to fit between two keys of the image. */
       if (tmpl->interval / 2 == 0)
@@ -137,9 +174,8 @@ void test_full_split(void)
       snprintf(msg, sizeof msg, "%s: %s", tmpl->path,
                split_sampler_strerror(sample_rc));
       TEST_ASSERT_EQUAL_INT_MESSAGE(SPLIT_SAMPLE_OK, sample_rc, msg);
-      if (samples.custom)
-         TEST_ASSERT_EQUAL_UINT64_MESSAGE(samples.original.nodes, node_count,
-                                         "template node count does not match its shape");
+      TEST_ASSERT_EQUAL_UINT64_MESSAGE(samples.original.nodes, node_count,
+                                      "template node count does not match its shape");
       gap_cnt = split_sampler_count(&samples);
       if (samples.nonfull_leaves != 0)
          printf("  skip %" PRIu64 " non-full leaves in %s\n",
@@ -188,14 +224,12 @@ void test_full_split(void)
          struct temp_verify_expect expected;
          unsigned int stop_depth = UINT_MAX;
 
-         split_sampler_kv(st, interval, gap, &k, &v);
-         if (samples.custom)
-          {
-            sample_rc = split_sampler_expect(&samples, gap, &expected, &stop_depth);
-            snprintf(msg, sizeof msg, "%s: %s", tmpl->path,
-                     split_sampler_strerror(sample_rc));
-            TEST_ASSERT_EQUAL_INT_MESSAGE(SPLIT_SAMPLE_OK, sample_rc, msg);
-          }
+         TEST_ASSERT_EQUAL_INT(SPLIT_SAMPLE_OK,
+                               split_sampler_kv(st, interval, gap, &k, &v));
+         sample_rc = split_sampler_expect(&samples, gap, &expected, &stop_depth);
+         snprintf(msg, sizeof msg, "%s: %s", tmpl->path,
+                  split_sampler_strerror(sample_rc));
+         TEST_ASSERT_EQUAL_INT_MESSAGE(SPLIT_SAMPLE_OK, sample_rc, msg);
 
          snprintf(inst, sizeof inst, SPLIT_INST_DIR "%u-%zu.bptr",
                   tmpl->lay_cnt, gap_i);
@@ -229,7 +263,19 @@ void test_full_split(void)
          TEST_ASSERT_EQUAL_UINT_MESSAGE(lay.leaf_up - 1, node->key_count,
                                         "selected leaf is not full");
 
-         sibling = bptr_node_split(bptr, node, &k, &v);
+         int64_t minimum;
+         memcpy(&minimum, node->keys, sizeof minimum);
+         __int128 delta = (__int128)minimum - st;
+         TEST_ASSERT_TRUE_MESSAGE(delta >= 0 && delta % interval == 0,
+                                  "selected leaf is outside the original lattice");
+         uint64_t first = (uint64_t)(delta / interval);
+         TEST_ASSERT_TRUE_MESSAGE(first <= gap && gap - first <= node->key_count,
+                                  "wrong leaf for insertion gap");
+         bptr_node_t successor = node->next;
+         int64_t input_key = k, input_val = v;
+         sibling = bptr_node_split(bptr, node, &input_key, &input_val);
+         TEST_ASSERT_EQUAL_INT64_MESSAGE(k, input_key, "split modified input key");
+         TEST_ASSERT_EQUAL_INT64_MESSAGE(v, input_val, "split modified input value");
          snprintf(msg, sizeof msg, "split of key %" PRIi64 " at %s failed: "
                   "bptr_errno %d", k, path, bptr_errno);
          if (sibling == 0) progress_break();
@@ -242,44 +288,42 @@ void test_full_split(void)
                   (unsigned long long)sibling, (unsigned long long)node->next);
          if (node->next != sibling) progress_break();
          TEST_ASSERT_EQUAL_UINT64_MESSAGE(node->next, sibling, msg);
+         check_leaves(bptr, node, sibling, successor, tmpl, first, gap, k, v);
          bptr_node_unload(bptr, node);
 
-         if (samples.custom)
+         if (bptr->height != expected.height || bptr->node_cnt != expected.nodes ||
+             bptr->record_cnt != samples.original.records + 1) progress_break();
+         TEST_ASSERT_EQUAL_UINT_MESSAGE(expected.height, bptr->height,
+                                        "split propagated to the wrong height");
+         TEST_ASSERT_EQUAL_UINT64_MESSAGE(expected.nodes, bptr->node_cnt,
+                                          "split created the wrong number of nodes");
+         TEST_ASSERT_EQUAL_UINT64_MESSAGE(samples.original.records + 1,
+                                          bptr->record_cnt, "split record count");
+         if (stop_depth != UINT_MAX)
           {
-            if (bptr->height != expected.height || bptr->node_cnt != expected.nodes ||
-                bptr->record_cnt != samples.original.records + 1) progress_break();
-            TEST_ASSERT_EQUAL_UINT_MESSAGE(expected.height, bptr->height,
-                                           "split propagated to the wrong height");
-            TEST_ASSERT_EQUAL_UINT64_MESSAGE(expected.nodes, bptr->node_cnt,
-                                             "split created the wrong number of nodes");
-            TEST_ASSERT_EQUAL_UINT64_MESSAGE(samples.original.records + 1,
-                                             bptr->record_cnt, "split record count");
-            if (stop_depth != UINT_MAX)
+            if (bptr->root_idx != original_root) progress_break();
+            TEST_ASSERT_EQUAL_UINT64_MESSAGE(original_root, bptr->root_idx,
+                                             "absorbed split replaced the root");
+            TEST_ASSERT_LESS_THAN_UINT_MESSAGE(ancestors.count, stop_depth,
+                                               "missing stopping ancestor");
+            for (unsigned int depth = 0; depth <= stop_depth; depth++)
              {
-               if (bptr->root_idx != original_root) progress_break();
-               TEST_ASSERT_EQUAL_UINT64_MESSAGE(original_root, bptr->root_idx,
-                                                "absorbed split replaced the root");
-               TEST_ASSERT_LESS_THAN_UINT_MESSAGE(ancestors.count, stop_depth,
-                                                  "missing stopping ancestor");
-               for (unsigned int depth = 0; depth <= stop_depth; depth++)
-                {
-                  node = bptr_node_fetch(bptr, ancestors.indices[depth]);
-                  if (node == NULL) progress_break();
-                  TEST_ASSERT_NOT_NULL_MESSAGE(node, "failed to fetch original ancestor");
-                  uint32_t count = node->key_count;
-                  bptr_node_unload(bptr, node);
-                  uint32_t wanted = ancestors.keys[depth] + (depth == stop_depth);
-                  if (count != wanted) progress_break();
-                  TEST_ASSERT_EQUAL_UINT_MESSAGE(wanted, count,
-                                                 "unexpected ancestor occupancy after split");
-                }
+               node = bptr_node_fetch(bptr, ancestors.indices[depth]);
+               if (node == NULL) progress_break();
+               TEST_ASSERT_NOT_NULL_MESSAGE(node, "failed to fetch original ancestor");
+               uint32_t count = node->key_count;
+               bptr_node_unload(bptr, node);
+               uint32_t wanted = ancestors.keys[depth] + (depth == stop_depth);
+               if (count != wanted) progress_break();
+               TEST_ASSERT_EQUAL_UINT_MESSAGE(wanted, count,
+                                              "unexpected ancestor occupancy after split");
              }
-            else
-             {
-               if (bptr->root_idx == original_root) progress_break();
-               TEST_ASSERT_NOT_EQUAL_MESSAGE(original_root, bptr->root_idx,
-                                              "full cascade did not replace the root");
-             }
+          }
+         else
+          {
+            if (bptr->root_idx == original_root) progress_break();
+            TEST_ASSERT_NOT_EQUAL_MESSAGE(original_root, bptr->root_idx,
+                                           "full cascade did not replace the root");
           }
 
          /* Flush and close before another process reads the image. Keep only
@@ -299,6 +343,7 @@ void test_full_split(void)
                   path, err);
          TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, msg);
 
+         verified++;
          progress_update("    remove %s: key %" PRIi64
                          " (position %zu/%zu)", path, k, gap_i + 1, gap_cnt);
          rm_rc = remove(path);
@@ -308,6 +353,7 @@ void test_full_split(void)
        }
       progress_done("    split %s: PASS", pattern);
       progress_done("    verify %s: PASS", pattern);
+      printf("    verified %zu splits for %s\n", verified, tmpl->path);
       split_sampler_destroy(&samples);
     }
 }

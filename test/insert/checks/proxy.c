@@ -17,6 +17,7 @@ static uint_fast64_t saved_count;
 static bptr_node_t saved_leaf;
 static unsigned char saved_value;
 static _Bool persisted_mutation;
+static struct bptr_node *leaked_pin;
 
 static void trace(const char *event, struct bptr *tree, int status)
 {
@@ -29,11 +30,19 @@ static void trace(const char *event, struct bptr *tree, int status)
    if (out == NULL) exit(97);
    fprintf(out, "{\"event\":\"%s\",\"case\":\"%s\",\"tree\":\"%" PRIxPTR
                 "\",\"key_size\":%u,\"value_size\":%u,\"node_size\":%u,"
-                "\"cache\":%" PRIu64 ",\"status\":%d}\n",
+                "\"cache\":%" PRIu64 ",\"status\":%d",
            event, insert_state.name, (uintptr_t)tree,
            (unsigned)insert_state.config.layout.key_size,
            (unsigned)insert_state.config.layout.value_size,
            insert_state.config.layout.node_size, insert_state.config.cache, status);
+   if (!strcmp(event, "return") && !strncmp(insert_state.name, "binary-", 7)) {
+      const struct insert_model *model = &insert_state.model;
+      fputs(",\"input\":\"", out);
+      for (size_t i = 0; i < model->key_size + model->value_size; i++)
+         fprintf(out, "%02x", insert_state.input_copy[i]);
+      fputc('"', out);
+   }
+   fputs("}\n", out);
    if (fclose(out)) exit(97);
 }
 
@@ -125,6 +134,11 @@ int checked_bptr_insert(struct bptr *tree, const void *key, const void *value)
    if (mode_is("success-noop")) return BPTR_E_SUCCESS;
    int status = bptr_insert(tree, key, value);
    trace("return", tree, status);
+   if (mode_is("leak-pin") && status == BPTR_E_CACHE_FULL) {
+      require(insert_state.refs[0] && !leaked_pin, "expected original cache pin");
+      leaked_pin = bptr_node_fetch(tree, insert_state.refs[0]->node_idx);
+      require(leaked_pin != NULL, "retain original cache pin");
+   }
    if (mode_is("errno-zero")) bptr_errno = 0;
    if (mode_is("errno-stale")) bptr_errno = 0x715;
    if (mode_is("wrong-return") && status == BPTR_E_SUCCESS) return BPTR_E_TODO;
@@ -223,6 +237,10 @@ static void corrupt_persisted_value(const char *path)
 int checked_bptr_unload(struct bptr *tree)
 {
    trace("close", tree, 0);
+   if (leaked_pin) {
+      bptr_node_unload(tree, leaked_pin);
+      leaked_pin = NULL;
+   }
    if (pending_tree == tree)
     {
       if (mode_is("live-count")) tree->record_cnt = saved_count;

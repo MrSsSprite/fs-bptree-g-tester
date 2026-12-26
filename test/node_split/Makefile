@@ -34,11 +34,13 @@ INSERT_SRC := ../insert/src
 ROLLBACK_OBJS := $(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o bptr_node.o) \
                  $(filter-out $(OBJ_DIR)/core/bptr_node.o,$(PREREQ_OBJS))
 
-.PHONY: all check check-rollback clean
+.PHONY: all check check-rollback check-tools clean
 
 all: $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST) $(ROLLBACK_TEST)
 
-check: all check-rollback
+check: check-rollback check-tools
+
+check-tools: all
 	$(SAMPLER_TEST)
 	python3 checks/lifecycle.py $(LIFECYCLE_TEST)
 	python3 checks/templates.py $(TEMPLATES_TEST)
@@ -57,12 +59,13 @@ $(ROLLBACK_DIR)/bptr_node.o: $(SRC_DIR)/bptr_node.c $(CORE_HEADERS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Dbptr_io_fread_node=split_read \
 	    -Dbptr_node_fetch=split_fetch -c $< -o $@
 
-$(ROLLBACK_DIR)/rollback.o: checks/rollback.c
+$(ROLLBACK_DIR)/rollback.o: checks/rollback.c src/bptr_static.h
 $(ROLLBACK_DIR)/harness.o: $(INSERT_SRC)/harness.c
 $(ROLLBACK_DIR)/oracle.o: $(INSERT_SRC)/oracle.c
 $(ROLLBACK_DIR)/temp_image.o: ../../utils/temp/src/temp_image.c
 $(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o): \
     $(INSERT_SRC)/harness.h $(INSERT_SRC)/oracle.h $(TEST_HELPER_DIR)/progress.h \
+    $(TEST_HELPER_DIR)/node_layout.h \
     $(wildcard ../../utils/temp/src/*.h) $(CORE_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -I$(INSERT_SRC) -c $(filter %.c,$^) -o $@
