@@ -4,42 +4,99 @@ This repository tests the file-backed B+ tree in [core](core/) using the
 [Unity](deps/unity/) C test framework. Run all commands from the repository
 root so the test programs can find their tools and data files.
 
-## Build
+## Test a change in core
 
-Use Git, GNU Make and a C compiler on a POSIX system. The integration checks
-also use Python 3. Initialize both Git submodules on a fresh checkout, then build:
+Once `core/` is at the revision you want to test, **run `make test`** for
+the usual development check. On a [fresh checkout](#first-checkout),
+initialize the submodules first.
+
+| Command | When to use it | Local runtime |
+| --- | --- | ---: |
+| `make test-fast` | Smoke test while editing | ~5 s |
+| `make test` | Routine regression check after a change | ~8 s |
+| `make test-full` | All suites and integration checks before accepting a revision | ~3–4 min |
+
+Times include a clean build on one macOS machine and will vary. All three
+commands print the core revision, clean `obj/` and `bin/`, rebuild from the
+current working tree and generate their own templates. Local edits in `core/`
+are included. The commands leave both submodules at the revisions you chose.
+
+**Look for the final `<target>: PASS` line.** A failed build, failed check or
+missing test run stops the profile with a nonzero exit status. An earlier
+Unity `OK` only covers that runner. Run one profile at a time per checkout
+because they share build outputs.
+
+### First checkout
+
+Use Git, GNU Make, a C compiler and Python 3 on a POSIX system. Initialize
+the submodules once to test the revisions recorded in this repository.
 
 ```sh
 git submodule update --init --recursive
-make
+make test
 ```
 
-`make` builds the test runners and template tools in `bin/`. Run the tests
-separately. The compiler defaults to `gcc`. Use `make CC=clang` to select Clang,
-or build individual targets with a command such as `make search temp`.
+### Try a newer revision
+
+This example starts with a clean `core/` checkout and tests the latest
+commit on the core repository's `main` branch.
+
+```sh
+git -C core fetch origin &&
+git -C core switch --detach origin/main &&
+make test-full
+```
+
+Replace `origin/main` with a fetched commit ID to test a specific change.
+If you already selected or edited the code in `core/`, just run the profile.
+Repeating `git submodule update` can switch the checkout back to the recorded
+commit.
+
+### Coverage by profile
+
+All profiles run the C tests for cache behavior, disk flushing, insertion,
+search and node splitting. Make and [the Python driver](test/run.py) handle
+the build, case selection, fixture setup and result checks.
+
+- **Fast** tests insertion growth in both layouts. Search and split share a
+  small, full two-level tree that forces a split through the root.
+- **Standard** runs every insertion group except `fixtures` and `cold`, plus
+  split rollback. Six search and split templates cover heights 1–4, normal
+  and lite layouts, a parent with spare capacity and one-key leaves.
+- **Full** includes the standard coverage, both expensive insertion groups
+  and the [regression and integration checks](#run-regression-and-integration-checks).
+  These exercise the insertion harness, larger search and split matrices,
+  fault injection and the template tools.
+
+## Build individual runners
+
+Plain `make` builds the test runners and template tools in `bin/` without
+running tests. The compiler defaults to `gcc`. Use `make CC=clang` to select
+Clang, or build individual targets with `make search temp`.
 
 After changing branches, core revisions, headers or compiler flags, run
 `make clean` followed by `make`. The shared object rules can reuse stale builds.
 Cleaning removes `obj/` and `bin/` and leaves generated test data in place.
 
-## Smoke test
+## Manual smoke test
 
-The first three runners create their own test data. Search and node split
-need a tree template, so generate one and pass its directory to both runners.
+To run the same cases as `make test-fast` by hand, start with a fresh build
+and an empty template directory. Search and node split share one template.
 
 ```sh
 ./bin/cache
 ./bin/fflush
-./bin/insert --case fixtures
-./bin/temp_gen --dir .cache/smoke 1 0 16
-./bin/search .cache/smoke
-./bin/node_split .cache/smoke
+./bin/insert --case growth
+./bin/temp_gen --dir .cache/smoke-fast --node-size 112 2 0 16
+./bin/search .cache/smoke-fast
+./bin/node_split .cache/smoke-fast
 ```
 
 Check each Unity summary for a positive test count, zero failures and `OK`.
 With only the template above, search runs six tests and node split runs two.
-**Search can exit successfully without running tests** if its input directory
-is missing, unreadable or empty.
+**Search and node split can exit successfully without running tests** if the
+input directory is missing, unreadable or empty. The profiles check for a
+positive Unity test count.
 
 ## Run individual suites
 
@@ -65,7 +122,8 @@ replay a generated workload.
 ### Test multiple tree heights
 
 Without a directory argument, search and node split read `bptr_files/temp/full/`.
-Populate it with one-, two- and three-level trees:
+These commands populate it with one-, two- and three-level trees and run
+both suites.
 
 ```sh
 ./bin/temp_gen --dir bptr_files/temp/full 1 0 16
@@ -82,7 +140,8 @@ node sizes, layouts and partially filled trees.
 
 ## Run regression and integration checks
 
-After the root build, run these checks in addition to the smoke test:
+`make test-full` includes all of these checks. You can also rerun each one
+in isolation after the root build.
 
 ```sh
 make -C test/insert check
