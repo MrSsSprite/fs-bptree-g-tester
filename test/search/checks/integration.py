@@ -320,16 +320,14 @@ def wrong_result(parent):
     mutant = work / "mutant_wrap.c"
     mutant.write_text(
         '#include "bptr_internal.h"\n\n'
-        'struct bptr_find_res __real_bptr_find_node(struct bptr *self, const void *key);\n\n'
-        'struct bptr_find_res __wrap_bptr_find_node(struct bptr *self, const void *key)\n'
+        'struct bptr_find_res wrong_find_node(struct bptr *self, const void *key)\n'
         '{\n'
-        '   struct bptr_find_res res = __real_bptr_find_node(self, key);\n'
+        '   struct bptr_find_res res = bptr_find_node(self, key);\n'
         '   if (res.node != NULL) res.idx += 1;\n'
         '   return res;\n'
         '}\n'
     )
-    sources = [*sorted((ROOT / "test/search/src").glob("*.c")),
-               *sorted((ROOT / "test/helper").glob("*.c")),
+    sources = [*sorted((ROOT / "test/helper").glob("*.c")),
                *sorted((ROOT / "core/src").glob("*.c")),
                ROOT / "deps/unity/src/unity.c",
                mutant]
@@ -338,9 +336,13 @@ def wrong_result(parent):
     binary = work / "search-mutant"
     includes = [ROOT / "core", ROOT / "core/src", ROOT / "test/helper",
                 ROOT / "deps/unity/src", ROOT / "utils/temp/src"]
-    run([os.environ.get("CC", "cc"), "-Wall", "-Wextra", "-g",
-         *[f"-I{path}" for path in includes], *sources,
-         "-Wl,--wrap=bptr_find_node", "-o", binary])
+    compiler = [os.environ.get("CC", "cc"), "-Wall", "-Wextra", "-g",
+                *[f"-I{path}" for path in includes]]
+    # Redirect only the runner's calls. This also works without GNU ld --wrap.
+    runner = sorted((ROOT / "test/search/src").glob("*.c"))
+    run([*compiler, "-Dbptr_find_node=wrong_find_node", "-c", *runner], cwd=work)
+    objects = [work / source.with_suffix(".o").name for source in runner]
+    run([*compiler, *objects, *sources, "-o", binary])
     directory = work / "templates"
     fixture(directory, height=1)
     before = snapshots(directory)
