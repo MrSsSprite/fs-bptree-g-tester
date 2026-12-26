@@ -401,6 +401,24 @@ def custom_shapes(parent):
         print(f"{name}: PASS", flush=True)
 
 
+def rejected_template(parent):
+    work = parent / "rejected-template"
+    wrapped_tools(work)
+    directory = work / "templates"
+    fixture(directory, 1, size=128)
+    path = next(directory.glob("*.bptr"))
+    data = bytearray(path.read_bytes())
+    data[128 + 64 + 4 * 8] ^= 1  # first value, leaving keys and geometry intact
+    path.write_bytes(data)
+    trace, env = tool_environment(work)
+    result = subprocess.run([BIN / "node_split", directory], cwd=work, env=env,
+                            capture_output=True, timeout=10)
+    assert result.returncode == 1 and b"test_temp:FAIL" in result.stdout, result
+    assert b"test_full_split" not in result.stdout and not trace.exists()
+    assert not (work / "bptr_files/temp/split").exists()
+    print("rejected template stops before any copy: PASS", flush=True)
+
+
 def invalid_names(parent):
     source_dir = parent / "canonical-source"
     fixture(source_dir, 3, size=128, start=0, interval=16,
@@ -476,6 +494,7 @@ def main():
         instrumented(work, failure=True)
         stopped_cascade_cases(work)
         custom_shapes(work)
+        rejected_template(work)
         invalid_names(work)
         instrumented(work, custom=True)
         instrumented(work, failure=True, custom=True)

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "harness.h"
+#include "../src/bptr_static.h"
 #include "bptr_io.h"
 #include "unity.h"
 
@@ -435,6 +436,57 @@ static void test_parent_load_error(void)
    insert_discard(); /* The standalone allocation is intentionally unlinked. */
 }
 
+static int prefix_compare(const void *a, const void *b)
+{
+   return memcmp(a, b, 2);
+}
+
+static void test_invalid_split(void)
+{
+   /* A 128-byte leaf holds six 3/7 records. Only the first two key
+    * bytes participate in equality, including at the last slot. */
+   for (unsigned lite = 0; lite <= 1; ++lite)
+      for (unsigned trial = 0; trial < 4; ++trial)
+       {
+         const struct insert_config config = {
+            .layout = {128, 3, 7, lite}, .cache = 8, .compare = prefix_compare,
+            .profile = "prefix-asc", .prefix_bytes = 2
+         };
+         unsigned count = trial == 0 ? 5 : 6;
+         const struct temp_occupancy root = {NULL, 0, count};
+         const struct temp_image_shape shape = {1, &root, 1};
+         unsigned char key[3] = {0, 0, 0x35}, value[7];
+         char name[80];
+         snprintf(name, sizeof name, "invalid-split-%u-%u", lite, trial);
+         insert_begin(name, &config);
+         for (unsigned i = 0; i < count; ++i) {
+            key[1] = 2 * i;
+            memset(value, i, sizeof value);
+            insert_seed_record(key, value);
+         }
+         insert_generate(&shape);
+         struct metadata before = snapshot();
+         struct bptr_node *leaf = fetch(before.root);
+         TEST_ASSERT_EQUAL_UINT32(count, leaf->key_count);
+         if (trial == 0) key[1] = 1;       /* new key, non-full leaf */
+         if (trial == 2) key[1] = 0;       /* first key, replacement */
+         if (trial == 3) key[2] ^= 0xff;   /* equivalent last key */
+         if (trial != 1) memset(value, 0xef, sizeof value);
+         bptr_errno = 0;
+         bptr_node_t index = bptr_node_split(insert_state.tree, leaf, key, value);
+         int error = bptr_errno;
+         release();
+         TEST_ASSERT_EQUAL_UINT64_MESSAGE(0, index, "invalid split succeeded");
+         TEST_ASSERT_EQUAL_INT_MESSAGE(BPTR_E_FN_INPUT, error, "invalid split error");
+         check_metadata(before);
+         insert_check_live();
+         insert_checkpoint(1);
+         check_metadata(before);
+         insert_check_live();
+         insert_discard();
+       }
+}
+
 int main(void)
 {
    insert_work_dir = ".cache/node_split";
@@ -448,6 +500,7 @@ int main(void)
    RUN_TEST(test_full_parent_io_error);
    RUN_TEST(test_root_child_io_error);
    RUN_TEST(test_parent_load_error);
+   RUN_TEST(test_invalid_split);
    insert_summary();
    return UNITY_END();
 }

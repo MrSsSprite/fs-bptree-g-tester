@@ -20,7 +20,7 @@ CASES = {
         "test_full_root_cascade", "test_four_level_cascade",
         "test_reclaim_and_reuse", "test_evicted_child_io_error",
         "test_full_parent_io_error", "test_root_child_io_error",
-        "test_parent_load_error",
+        "test_parent_load_error", "test_invalid_split",
     ],
 }
 GROUPS = {

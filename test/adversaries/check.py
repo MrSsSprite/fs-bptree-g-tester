@@ -18,6 +18,8 @@ CALLS = {
     "cache": ["bptr_node_flush", "bptr_node_fetch", "bptr_init"],
     "fflush": ["bptr_init", "bptr_unload"],
     "search": ["bptr_find_node", "bptr_unload"],
+    "node_split": ["bptr_node_split"],
+    "node_split_rollback": ["bptr_node_split"],
 }
 # Each fault must trip the intended assertion. A crash or an unrelated
 # failure (including bad fixture setup) cannot stand in for detection.
@@ -41,6 +43,19 @@ FAULTS = {
         ("wrong-read-error", "test_search_io_failures", "expected error"),
         ("close-stale-error", "test_search_empty", "bptr_unload failed"),
     ],
+    "node_split": [
+        ("caller-value", "test_full_split", "split modified input value"),
+        ("sibling", "test_full_split", "while the leaf links to"),
+        ("occupancy", "test_full_split", "left split occupancy"),
+        ("live-value", "test_full_split", "live split value"),
+        ("broken-link", "test_full_split", "lost leaf successor"),
+        ("wrong-height", "test_full_split", "wrong height"),
+    ],
+    "node_split_rollback": [
+        ("accepted-duplicate", "test_invalid_split", "invalid split succeeded"),
+        ("rejection-error", "test_invalid_split", "invalid split error"),
+        ("rejection-damage", "test_invalid_split", "value byte"),
+    ],
 }
 
 
@@ -49,22 +64,31 @@ def library_objects():
 
 
 def build(unit, work):
-    src = ROOT / "test" / unit / "src"
+    rollback = unit == "node_split_rollback"
+    suite = "node_split" if rollback else unit
+    src = ROOT / "test" / suite / "src"
     includes = [src, ROOT / "core", ROOT / "core/src", ROOT / "deps/unity/src",
-                ROOT / "test/helper", ROOT / "utils/temp/src"]
+                ROOT / "test/helper", ROOT / "utils/temp/src", ROOT / "test/insert/src"]
     compiler = shlex.split(os.environ.get("CC", "cc"))
     flags = ["-Wall", "-Wextra", "-Werror", "-DBPTR_TESTING",
              *[f"-I{directory}" for directory in includes]]
     redirects = [f"-D{call}=checked_{call}" for call in CALLS[unit]]
     sources = [*sorted(src.glob("*.c")), *sorted((ROOT / "test/helper").glob("*.c"))]
+    if rollback:
+        sources = [src.parent / "checks/rollback.c", *sorted((ROOT / "test/helper").glob("*.c"))]
     subprocess.run([*compiler, *flags, *redirects, "-c", *sources],
                    cwd=work, check=True, timeout=60)
     objects = [*(work / source.with_suffix(".o").name for source in sources),
                *library_objects(), OBJ / "unity.o"]
     if unit in ("search", "node_split"):
         objects.append(OBJ / unit / "common/temp_shape.o")
+    if rollback:
+        # Preserve the rollback suite's existing read-fault instrumentation.
+        objects.remove(OBJ / "core/bptr_node.o")
+        objects.extend(OBJ / "node_split/rollback" / name for name in
+                       ("harness.o", "oracle.o", "temp_image.o", "bptr_node.o"))
     binary = work / unit
-    subprocess.run([*compiler, *flags, HERE / f"{unit}.c", *objects, "-o", binary],
+    subprocess.run([*compiler, *flags, HERE / f"{suite}.c", *objects, "-o", binary],
                    cwd=work, check=True, timeout=60)
     if unit == "fflush":
         probe = work / "write_failure"
@@ -94,7 +118,7 @@ def exercise(binary, mode="", case="", diagnostic=""):
                        stdout=subprocess.DEVNULL, timeout=10)
         command.append("fixtures")
     result = subprocess.run(command, cwd=work, env=env, capture_output=True,
-                            text=True, timeout=15)
+                            text=True, timeout=60)
     failures = [line for line in result.stdout.splitlines() if ":FAIL" in line]
     if mode:
         ok = (result.returncode == 1 and len(failures) == 1

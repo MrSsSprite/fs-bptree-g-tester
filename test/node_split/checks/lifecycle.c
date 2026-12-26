@@ -84,6 +84,8 @@ static bptr_node_t make_node(unsigned int level, bptr_node_t parent,
    node->key_count = temp_shape_keys(shape, level == 0 ? 4 : 5);
    if (level == 0)
     {
+      int64_t first = tmpl.st + (int64_t)next_record * tmpl.interval;
+      memcpy(node->keys, &first, sizeof first);
       next_record += node->key_count;
       original_leaves++;
     }
@@ -152,10 +154,34 @@ void bptr_node_unload(struct bptr *self, struct bptr_node *node)
 bptr_node_t bptr_node_split(struct bptr *self, struct bptr_node *node,
                             const void *key, const void *val)
 {
-   (void)key;
-   (void)val;
    assert(self == &tree && tree_open && node->level == 0);
    assert(nodes[node->node_idx].loaded && node->key_count == 4);
+   /* Model the five sorted records of this fixed-width fake. */
+   struct bptr_node *right = fake_at(501);
+   right->node_idx = 501;
+   right->flags = BPTR_NODE_FLAG_VALID;
+   node->key_count = 3;
+   right->key_count = 2;
+   int64_t original, incoming;
+   memcpy(&original, node->keys, sizeof original);
+   memcpy(&incoming, key, sizeof incoming);
+   _Bool used = 0;
+   for (unsigned i = 0; i < 5; ++i) {
+      struct bptr_node *target = i < 3 ? node : right;
+      unsigned slot = i < 3 ? i : i - 3;
+      int64_t k, v;
+      if (!used && incoming < original) {
+         used = 1;
+         k = incoming;
+         memcpy(&v, val, sizeof v);
+      } else {
+         k = original;
+         v = 2 * k;
+         original += tmpl.interval;
+      }
+      memcpy(target->keys + slot * sizeof k, &k, sizeof k);
+      memcpy(bptr_leaf_vali(self, target, slot), &v, sizeof v);
+   }
    unsigned int additions = 1;
    bptr_node_t parent = node->parent;
    while (parent != 0 && fake_at(parent)->key_count == 5)

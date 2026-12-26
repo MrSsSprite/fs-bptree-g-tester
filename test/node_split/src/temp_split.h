@@ -10,9 +10,7 @@
 /**
  * @brief   Split full leaves at sampled positions in each template
  *
- * The case of the unit.  `bptr_node_split' is a white-box entry point -- the
- * public insert API is a stub that exits with `BPTR_E_TODO' -- so the case
- * drives the split directly: it walks the templates `templates_get' hands out
+ * The case calls `bptr_node_split' directly on the templates `templates_get' hands out
  * and, for every insertion position of one, takes a pristine copy of that
  * template, walks down to the leaf the inserted key belongs to and splits that
  * leaf.

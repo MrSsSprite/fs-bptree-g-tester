@@ -59,7 +59,7 @@ $(ROLLBACK_DIR)/bptr_node.o: $(SRC_DIR)/bptr_node.c $(CORE_HEADERS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Dbptr_io_fread_node=split_read \
 	    -Dbptr_node_fetch=split_fetch -c $< -o $@
 
-$(ROLLBACK_DIR)/rollback.o: checks/rollback.c
+$(ROLLBACK_DIR)/rollback.o: checks/rollback.c src/bptr_static.h
 $(ROLLBACK_DIR)/harness.o: $(INSERT_SRC)/harness.c
 $(ROLLBACK_DIR)/oracle.o: $(INSERT_SRC)/oracle.c
 $(ROLLBACK_DIR)/temp_image.o: ../../utils/temp/src/temp_image.c
