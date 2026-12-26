@@ -52,11 +52,12 @@ An exact separator must route right; the missing key immediately below the next
 leaf's minimum must return the previous leaf with index equal to its key count.
 This exhausts keys and insertion gaps, rather than every integer in a wide gap.
 
-The ownership case fetches aliases and keeps one returned reference pinned
-while searches churn the small cache. Cache-failure probes pin unrelated entries
+The ownership case holds hit and miss references across cache churn.
+After releasing a miss, two other nodes must fit at once. Cache-failure probes pin unrelated entries
 to block the root or a descendant, require a NULL result and the fetch error,
 then release the blockers and check recovery. Read-failure probes separately
-truncate disposable copies at the root and descendant blocks. Empty-tree and
+truncate disposable copies at block boundaries and inside the last leaf's
+metadata, keys and values. Empty-tree and
 fetch-failure results inspect only the returned node and error code; other
 result fields are unspecified on failure. Warm searches also start with stale
 `bptr_errno` and must still return the correct referenced leaf.
@@ -103,6 +104,12 @@ names, absent tools, injected initial/final verifier failures and retained
 failed copies. A separately compiled search-index mutant in the temporary
 directory proves that wrong-result diagnostics identify the query and both
 results; tracked core sources remain unchanged.
+
+After building, `python3 test/adversaries/check.py search` checks the
+diagnostics for a wrong value, a boundary miss in the wrong slot, a
+modified query, a leaked miss reference and a misreported read error.
+A terminal close error with stale global error state must fail once
+without a second unload.
 
 ## Sanitizer finding
 

@@ -82,16 +82,17 @@ static void expect_error(int64_t key, int error, const char *phase)
                   phase, key, error, bptr_errno);
 }
 
-/** Truncate a closed owned copy, retaining its complete header for cold load. */
-static void truncate_before(bptr_node_t node_idx, uint_fast32_t node_size)
+/** Keep only the indicated prefix of the target block in a closed copy. */
+static void truncate_node(bptr_node_t node_idx, uint_fast32_t node_size,
+                          uint64_t prefix)
 {
    uintmax_t bytes;
    off_t length;
 
-   search_require(node_idx > 0 && node_size > 0 &&
-                  node_idx <= UINTMAX_MAX / node_size,
+   search_require(node_idx > 0 && prefix < node_size &&
+                  node_idx <= (UINTMAX_MAX - prefix) / node_size,
                   "truncate node %" PRIuFAST64 ": invalid file offset", node_idx);
-   bytes = (uintmax_t)node_idx * node_size;
+   bytes = (uintmax_t)node_idx * node_size + prefix;
    length = (off_t)bytes;
    search_require(length >= 0 && (uintmax_t)length == bytes,
                   "truncate node %" PRIuFAST64 ": file offset is not representable",
@@ -172,6 +173,32 @@ void test_search_ownership(void)
    acquire_first(0, 0);
    release_ref(0);
    release_ref(1);
+   if (search_state.leaf_count > 1) {
+      /* A miss also transfers a leaf reference. Keep it across eviction
+       * pressure, then require both slots to admit different nodes. */
+      struct search_state *s = &search_state;
+      search_require(s->leaves[0].first > INT64_MIN, "no representable lower gap");
+      int64_t query = s->leaves[0].first - 1;
+      struct bptr_find_res gap = bptr_find_node(s->tree, &query);
+      s->refs[1] = gap.node;
+      search_require(gap.node && !gap.is_found && gap.idx == 0 &&
+                     gap.node->node_idx == s->leaves[0].node_idx,
+                     "incorrect miss reference");
+      acquire_first(s->leaf_count - 1, 0);
+      release_ref(0);
+      search_require(gap.node->node_idx == s->leaves[0].node_idx &&
+                     gap.node->key_count == s->leaves[0].count &&
+                     !memcmp(gap.node->keys, &held_key, sizeof held_key) &&
+                     !memcmp(bptr_leaf_vali(s->tree, gap.node, 0), &held_value,
+                             sizeof held_value),
+                     "miss reference changed during cache churn");
+      release_ref(1);
+      pin_node(s->tree->root_idx, 1);
+      pin_node(s->leaves[1].node_idx, 2);
+      release_ref(1);
+      release_ref(2);
+      scenarios++;
+   }
    search_finish();
    progress_done("    ownership %s: PASS (%u scenarios)",
                  search_template->path, scenarios);
@@ -233,31 +260,30 @@ void test_search_io_failures(void)
    key = search_state.leaves[0].first;
    has_descendant = search_state.leaf_count > 1;
    search_close();
-   truncate_before(root, node_size);
+   truncate_node(root, node_size, 0);
    search_reopen();
    expect_error(key, BPTR_E_FACCESS, "truncated root fetch");
    search_discard();
 
    if (has_descendant)
     {
-      size_t last;
-      bptr_node_t leaf_idx;
-
-      search_prepare();
-      last = search_state.leaf_count - 1;
-      leaf_idx = search_state.leaves[last].node_idx;
-      node_size = search_state.tree->node_size;
-      key = search_state.leaves[last].first;
-      search_require(leaf_idx > search_state.tree->root_idx,
-                     "last leaf %" PRIuFAST64
-                     " must follow root %" PRIuFAST64 " for truncation probe",
-                     leaf_idx, search_state.tree->root_idx);
-      search_close();
-      truncate_before(leaf_idx, node_size);
-      search_reopen();
-      expect_error(key, BPTR_E_FACCESS, "truncated descendant fetch");
-      search_discard();
-      scenarios++;
+      for (unsigned int phase = 0; phase < 4; ++phase) {
+         search_prepare();
+         const struct search_leaf *last = &search_state.leaves[search_state.leaf_count - 1];
+         bptr_node_t leaf_idx = last->node_idx;
+         uint64_t key_bytes = (uint64_t)last->count * sizeof(int64_t);
+         uint64_t prefixes[] = {0, 3, 64 + key_bytes - 1, 64 + 2 * key_bytes - 1};
+         const char *probes[] = {"absent leaf", "short metadata", "short key", "short value"};
+         key = last->first;
+         search_require(leaf_idx > search_state.tree->root_idx,
+                        "last leaf must follow root for truncation probe");
+         search_close();
+         truncate_node(leaf_idx, node_size, prefixes[phase]);
+         search_reopen();
+         expect_error(key, BPTR_E_FACCESS, probes[phase]);
+         search_discard();
+         scenarios++;
+      }
     }
    progress_done("    io failures %s: PASS (%u scenarios)",
                  search_template->path, scenarios);

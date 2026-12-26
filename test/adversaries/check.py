@@ -17,6 +17,7 @@ OBJ = ROOT / "obj"
 CALLS = {
     "cache": ["bptr_node_flush", "bptr_node_fetch", "bptr_init"],
     "fflush": ["bptr_init", "bptr_unload"],
+    "search": ["bptr_find_node", "bptr_unload"],
 }
 # Each fault must trip the intended assertion. A crash or an unrelated
 # failure (including bad fixture setup) cannot stand in for detection.
@@ -31,6 +32,14 @@ FAULTS = {
         ("header-count", "test_bptr_flush_node_and_header", "disk record count"),
         ("leaf-value", "test_bptr_flush_node_and_header", "disk leaf values"),
         ("wide-pointer", "test_bptr_flush_node_and_header", "disk branch children"),
+    ],
+    "search": [
+        ("wrong-value", "test_search_hits", "expected key/value"),
+        ("miss-boundary", "test_search_misses", "expected leaf"),
+        ("query-write", "test_search_misses", "search changed query"),
+        ("miss-leak", "test_search_ownership", "pin leaf/node"),
+        ("wrong-read-error", "test_search_io_failures", "expected error"),
+        ("close-stale-error", "test_search_empty", "bptr_unload failed"),
     ],
 }
 
@@ -77,7 +86,14 @@ def exercise(binary, mode="", case="", diagnostic=""):
     work = binary.parent / (mode or "control")
     work.mkdir()
     env = dict(os.environ, BPTR_TEST_FAULT=mode)
-    result = subprocess.run([binary], cwd=work, env=env, capture_output=True,
+    command = [binary]
+    if binary.name in ("search", "node_split"):
+        (work / "bin").symlink_to(BIN, target_is_directory=True)
+        subprocess.run([BIN / "temp_gen", "--dir", "fixtures", "--node-size",
+                        "128", "2", "0", "16"], cwd=work, check=True,
+                       stdout=subprocess.DEVNULL, timeout=10)
+        command.append("fixtures")
+    result = subprocess.run(command, cwd=work, env=env, capture_output=True,
                             text=True, timeout=15)
     failures = [line for line in result.stdout.splitlines() if ":FAIL" in line]
     if mode:

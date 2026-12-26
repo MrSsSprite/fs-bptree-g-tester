@@ -57,7 +57,7 @@ void search_close(void)
          s->refs[i] = NULL;
        }
    status = bptr_unload(s->tree);
-   if (status == 0 || bptr_errno == BPTR_E_FCLOSE) s->tree = NULL;
+   if (status == 0 || status == BPTR_E_FCLOSE) s->tree = NULL;
    search_require(status == 0, "%s: bptr_unload failed: %d", s->path, status);
 }
 
@@ -175,8 +175,10 @@ void search_check(int64_t key, size_t leaf, bptr_node_ki_t idx, _Bool found)
 
    search_require(s->refs[0] == NULL, "query result reference was not released");
    bptr_errno = 0;
-   result = bptr_find_node(s->tree, &key);
+   int64_t query = key;
+   result = bptr_find_node(s->tree, &query);
    s->refs[0] = result.node;
+   search_require(query == key, "search changed query %" PRIi64, key);
    search_require(result.node != NULL, "%s: query %" PRIi64
                   ": expected leaf %" PRIuFAST64 " index %" PRIu32
                   " found %d; actual leaf NULL errno %d", s->tmpl->path, key,

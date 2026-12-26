@@ -169,12 +169,13 @@ def assert_success(result, directory):
         assert len(matches) == len(templates), (phase, output)
         counts[phase] = {Path(name).name: int(count) for name, count in matches}
     for path in templates:
-        keys, _ = read_records(path)
+        keys, leaves = read_records(path)
         assert counts["hits"][path.name] == len(keys), (path, counts)
         assert counts["misses"][path.name] == miss_count(keys), (path, counts)
-        for phase in ("ownership", "cache failures", "io failures"):
+        scenarios = (4, 3, 5) if len(leaves) > 1 else (2, 0, 1)
+        for phase, total in zip(("ownership", "cache failures", "io failures"), scenarios):
             assert re.search(rf"^    {phase} .*{re.escape(path.name)}: PASS "
-                             r"\(\d+ scenarios\)$", output, re.MULTILINE), output
+                             rf"\({total} scenarios\)$", output, re.MULTILINE), output
     return sum(counts["hits"].values()) + sum(counts["misses"].values())
 
 
