@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -106,6 +107,24 @@ def build(unit, work):
     return binary
 
 
+def expected_verdict(unit, result, mode="", case="", diagnostic=""):
+    lines = result.stdout.splitlines()
+    passed = re.findall(r"^.+:\d+:([^:\n]+):PASS$", result.stdout, re.M)
+    failures = [line for line in lines if ":FAIL" in line]
+    summaries = [line.strip() for line in lines if re.match(r"^\d+ Tests ", line)]
+    total = len(passed) + len(failures)
+    if summaries != [f"{total} Tests {len(failures)} Failures 0 Ignored"]:
+        return False
+    if not mode:
+        targets = {name for _, name, _ in FAULTS[unit]}
+        return (result.returncode == 0 and not failures and not result.stderr
+                and lines.count("OK") == 1 and targets.issubset(passed))
+    markers = [line for line in result.stderr.splitlines() if line.startswith("injected ")]
+    return (result.returncode == 1 and markers == [f"injected {mode}"]
+            and len(failures) == 1 and f":{case}:FAIL" in failures[0]
+            and diagnostic in failures[0])
+
+
 def exercise(binary, mode="", case="", diagnostic=""):
     work = binary.parent / (mode or "control")
     work.mkdir()
@@ -119,16 +138,7 @@ def exercise(binary, mode="", case="", diagnostic=""):
         command.append("fixtures")
     result = subprocess.run(command, cwd=work, env=env, capture_output=True,
                             text=True, timeout=60)
-    failures = [line for line in result.stdout.splitlines() if ":FAIL" in line]
-    if mode:
-        ok = (result.returncode == 1 and len(failures) == 1
-              and f":{case}:FAIL" in failures[0] and diagnostic in failures[0]
-              and result.stderr.splitlines().count(f"injected {mode}") == 1
-              and " Tests 1 Failures 0 Ignored" in result.stdout)
-    else:
-        ok = (result.returncode == 0 and not failures and not result.stderr
-              and " Tests 0 Failures 0 Ignored" in result.stdout)
-    if not ok:
+    if not expected_verdict(binary.name, result, mode, case, diagnostic):
         raise AssertionError((binary.name, mode, result.returncode,
                               result.stdout, result.stderr))
     print(f"{binary.name}: {mode or 'control'}: PASS", flush=True)

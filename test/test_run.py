@@ -1,7 +1,9 @@
 """Exercise the profile verdict with plausible but incomplete Unity logs."""
 
+from subprocess import CompletedProcess
 import unittest
 
+from adversaries.check import FAULTS, expected_verdict
 from run import CASES, GROUPS, check_groups, validate
 
 
@@ -11,6 +13,35 @@ def report(names, workload=""):
 
 
 class ProfileChecks(unittest.TestCase):
+    def test_control_must_run_the_target_cases(self):
+        def clean(names):
+            return CompletedProcess([], 0, report(names), "")
+
+        self.assertTrue(expected_verdict("cache", clean(CASES["cache"])))
+        self.assertFalse(expected_verdict("cache", clean([])))
+        self.assertFalse(expected_verdict("cache", clean(["test_cache_init"])))
+
+    def test_fault_must_trigger_the_intended_failure(self):
+        mode, case, reason = FAULTS["cache"][0]
+        line = f"test.c:1:{case}:FAIL: {reason}\n"
+        summary = "1 Tests 1 Failures 0 Ignored\nFAIL\n"
+        marker = f"injected {mode}\n"
+
+        def detected(status, out, err):
+            result = CompletedProcess([], status, out, err)
+            return expected_verdict("cache", result, mode, case, reason)
+
+        self.assertTrue(detected(1, line + summary, marker))
+        for status, out, err in [
+            (-11, line + summary, marker), (0, line + summary, marker),
+            (1, line + summary, ""), (1, line + summary, marker * 2),
+            (1, line.replace(reason, "unrelated failure") + summary, marker),
+            (1, line.replace(case, "another_case") + summary, marker),
+            (1, line * 2 + summary, marker), (1, line, marker),
+        ]:
+            with self.subTest(status=status, out=out, err=err):
+                self.assertFalse(detected(status, out, err))
+
     def test_missing_duplicate_and_extra_results(self):
         cases = CASES["cache"]
         valid = report(cases)
