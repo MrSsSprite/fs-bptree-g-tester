@@ -102,7 +102,7 @@ void test_full_split(void)
       uint64_t node_count;
       _Bool is_lite;
       int sample_rc, unload_rc;
-      size_t gap_cnt;
+      size_t gap_cnt, verified = 0;
 
       /* An inserted key has to fit between two keys of the image. */
       if (tmpl->interval / 2 == 0)
@@ -299,6 +299,7 @@ void test_full_split(void)
                   path, err);
          TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, msg);
 
+         verified++;
          progress_update("    remove %s: key %" PRIi64
                          " (position %zu/%zu)", path, k, gap_i + 1, gap_cnt);
          rm_rc = remove(path);
@@ -308,6 +309,7 @@ void test_full_split(void)
        }
       progress_done("    split %s: PASS", pattern);
       progress_done("    verify %s: PASS", pattern);
+      printf("    verified %zu splits for %s\n", verified, tmpl->path);
       split_sampler_destroy(&samples);
     }
 }

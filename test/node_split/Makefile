@@ -34,11 +34,13 @@ INSERT_SRC := ../insert/src
 ROLLBACK_OBJS := $(addprefix $(ROLLBACK_DIR)/,rollback.o harness.o oracle.o temp_image.o bptr_node.o) \
                  $(filter-out $(OBJ_DIR)/core/bptr_node.o,$(PREREQ_OBJS))
 
-.PHONY: all check check-rollback clean
+.PHONY: all check check-rollback check-tools clean
 
 all: $(TARGET) $(SAMPLER_TEST) $(LIFECYCLE_TEST) $(TEMPLATES_TEST) $(ROLLBACK_TEST)
 
-check: all check-rollback
+check: check-rollback check-tools
+
+check-tools: all
 	$(SAMPLER_TEST)
 	python3 checks/lifecycle.py $(LIFECYCLE_TEST)
 	python3 checks/templates.py $(TEMPLATES_TEST)

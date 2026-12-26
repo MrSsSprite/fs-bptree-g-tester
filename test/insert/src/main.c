@@ -35,7 +35,13 @@ static char active_name[96];
 
 static void run_group(void)
 {
+    struct insert_counts before, after;
+    insert_counts_read(&before);
     active_group->run();
+    insert_counts_read(&after);
+    TEST_ASSERT_TRUE_MESSAGE(after.cases > before.cases &&
+                             after.operations > before.operations,
+                             "insertion group ran no workload");
     progress_done("    %s: PASS", active_name);
 }
 

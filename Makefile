@@ -51,10 +51,11 @@ test-fast test: test-build
 # The integration drivers rely on Python assertions.
 test-full: export PYTHONOPTIMIZE := 0
 test-full: test-build
+	@python3 -B test/test_run.py
 	@python3 test/run.py $@
-	@$(MAKE) -s -C test/insert check
+	@$(MAKE) -s -C test/insert check-harness
 	@$(MAKE) -s -C test/search check
-	@$(MAKE) -s -C test/node_split check
+	@$(MAKE) -s -C test/node_split check-tools
 	@echo "Running node split integration checks"
 	@python3 test/node_split/checks/integration.py
 	@CC='$(CC)' python3 test/adversaries/check.py

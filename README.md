@@ -95,8 +95,11 @@ and an empty template directory. Search and node split share one template.
 Check each Unity summary for a positive test count, zero failures and `OK`.
 With only the template above, search runs six tests and node split runs two.
 **Search and node split can exit successfully without running tests** if the
-input directory is missing, unreadable or empty. The profiles check for a
-positive Unity test count.
+input directory is missing, unreadable or empty. Profiles check the Unity
+case names and counts, per-template query and completed split totals, and
+insertion workloads. Run `python3 -B test/test_run.py` to exercise the
+profile checks with incomplete logs. Failed template runs retain their
+private working directory under `.cache/`.
 
 ## Run individual suites
 
