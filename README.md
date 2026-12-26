@@ -97,9 +97,11 @@ With only the template above, search runs six tests and node split runs two.
 **Search and node split can exit successfully without running tests** if the
 input directory is missing, unreadable or empty. Profiles check the Unity
 case names and counts, per-template query and completed split totals, and
-insertion workloads. Run `python3 -B test/test_run.py` to exercise the
-profile checks with incomplete logs. Failed template runs retain their
-private working directory under `.cache/`.
+insertion workloads. The insertion runner checks each group and layout for
+live observations and persistence checkpoints, or for expected errors in
+the resource probes. The driver also checks that reported outcomes add up
+to the operation count. Failed template runs retain their private working
+directory under `.cache/`.
 
 ## Run individual suites
 
@@ -151,6 +153,8 @@ make -C test/insert check
 make -C test/search check
 make -C test/node_split check
 python3 test/node_split/checks/integration.py
+make check-adversaries
+python3 -B test/test_run.py
 make -C utils/temp check
 ```
 
@@ -158,3 +162,18 @@ The insertion target checks the test harness and runs the full insertion suite.
 The node split target includes rollback checks. Its separate Python integration
 script generates its own templates. To run only the rollback tests, use
 `make -C test/node_split check-rollback`.
+
+### Check that the tests catch faults
+
+`make check-adversaries` builds temporary copies of the cache, flush, search
+and split runners. It redirects calls in test code and leaves `core/` alone.
+Each runner must pass a clean control. Each injected fault must fire once,
+fail the specified Unity case and report the expected diagnostic. A crash,
+timeout or unrelated failure fails the check. The flush checks also limit
+file writes in separate processes to exercise real write failures.
+
+After a root build, run `python3 test/adversaries/check.py search` to check
+just search. Other selections are `cache`, `fflush`, `node_split` and
+`node_split_rollback`. The insertion harness has its own fault checks in
+`make -C test/insert check-harness`. To check the profile driver itself, run
+`python3 -B test/test_run.py`.
