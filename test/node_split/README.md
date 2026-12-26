@@ -155,8 +155,8 @@ prints both verdicts once every instance has been checked and removed:
 ```
 
 A redirected stdout is read as a log, so it never sees the live line -- it gets
-the verdict lines alone (13 lines for a directory holding the level-1 template,
-23 for the three of `bin/temp_gen`'s easy layouts).  A live line wider than the
+the verdicts and the number of verified splits for each template.
+A live line wider than the
 terminal is clipped from the left behind a `...`, which keeps the instance name,
 the key and the position in view; the verdict lines are never clipped, so a very
 narrow terminal wraps them rather than losing the phase they name.  When a phase
