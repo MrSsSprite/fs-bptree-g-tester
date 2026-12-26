@@ -60,8 +60,10 @@ the search implementation to decide where records should be. Each fetched
 node is copied into test-owned storage and its reference released before the
 next fetch. The observer checks complete record bytes and order against the
 model, metadata totals, legal occupancy, levels, separators, reciprocal
-parent/child ownership, and sibling chains. It also rejects duplicate or
-cyclic ownership. It does not explicitly flush a node or unload the tree.
+parent/child ownership, and forward sibling chains. Each `next` must match the
+following node in breadth-first order at that level, or zero at the end of
+the level. The observer also rejects duplicate or cyclic ownership. It does
+not explicitly flush a node or unload the tree.
 
 Most scenarios use a 4096-slot cache so their complete trees fit in memory.
 Their per-call live checks can inspect dirty state before a persistence
@@ -189,7 +191,7 @@ for a live-state failure, `failure.txt` and the operation log record the primary
 evidence at the time of failure. A persisted image alone cannot reconstruct
 every transient cache defect.
 
-`check-oracle` runs 78 isolated reference-model and live-observer observations,
+`check-oracle` runs 88 isolated reference-model and live-observer observations,
 including deliberately malformed hand-built graphs and reference balancing.
 `check-harness` also checks CLI validation, successful-case cleanup, preservation
 of unrelated files, seed replay, and diagnostic artifacts. It compiles separate
@@ -212,7 +214,7 @@ It fails when the implementation violates the contract; a passing checker
 regression does not convert a conformance failure into success.
 
 The new unit sources and independent image backend are compiled as
-C99 with the repository warning flags and `-Werror`; core objects keep the
+C11 with the repository warning flags and `-Werror`; core objects keep the
 shared build configuration. These checks validate the tester as well as the
 library, and do not replace its insertion verdicts.
 

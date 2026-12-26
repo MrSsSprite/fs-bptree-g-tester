@@ -24,10 +24,10 @@
 #define _node_brch_vals_set(self, node, idx, val) do \
 { \
    if ((self)->is_lite) \
-      *((BPTR_LITE_PTR_TYPE*)(node)->vals + (idx)) = \
+      bptr_brch_vals((self), (node), BPTR_LITE_PTR_TYPE)[(idx)] = \
          (BPTR_LITE_PTR_TYPE)(val); \
    else \
-      *((BPTR_NORM_PTR_TYPE*)(node)->vals + (idx)) = \
+      bptr_brch_vals((self), (node), BPTR_NORM_PTR_TYPE)[(idx)] = \
          (BPTR_NORM_PTR_TYPE)(val); \
 } while (0)
 /*---------------------------- Private Macros END ----------------------------*/
@@ -89,10 +89,11 @@ int temp_full_path(char *buf, size_t size, const char *dir, unsigned int lay_cnt
  *          `temp_full_path')
  *
  * Keys start at @p st and step by @p interval; each value is the key times
- * two.  Every leaf holds `leaf.up - 1' keys, every internal node holds
- * `brch.up - 1' keys and `brch.up' children, and key i of an internal node is
- * the 0th key of the leftmost descendant leaf of its (i + 1)th child.  Every
- * level forms one doubly linked list crossing parent boundaries.
+ * two.  Every leaf holds `node_md[1].up - 1' keys, every internal node holds
+ * `node_md[0].up - 1' keys and `node_md[0].up' children, and key i of an
+ * internal node is the 0th key of the leftmost descendant leaf of its
+ * (i + 1)th child.  Every level forms one singly linked list crossing parent
+ * boundaries.
  *
  * A plain function rather than a test case: it does not assert, so it does not
  * need a Unity abort frame to be callable, and the caller decides how a failure
@@ -250,7 +251,7 @@ int temp_generate(const char *dir, unsigned int lay_cnt, int64_t st,
     }
    /* a full tree cannot carry a key if a leaf holds none; unreachable while the
     * guard above mirrors `bptr_init''s minimum fanout, kept as a belt */
-   if (bptr->node_bound.leaf.up < 2)
+   if (bptr->node_md[1].up < 2)
     {
       status = TEMP_FULL_E_NODE_SIZE;
       goto GEN_ERR;
@@ -266,8 +267,8 @@ int temp_generate(const char *dir, unsigned int lay_cnt, int64_t st,
       goto GEN_ERR;
     }
 
-   /* The node layout (is_leaf, flags and the keys/vals split) is derived from
-    * the node level at creation.  `bptr_node_new' increments `height' when the
+   /* The node layout (leaf vs. branch via `node_md[]') is derived from the
+    * node level at creation.  `bptr_node_new' increments `height' when the
     * root is created; pre-set it to the target height - 1 so that the root is
     * born at level `lay_cnt - 1', and thence with the layout of an internal
     * node, rather than the leaf layout of a fresh tree. */
@@ -465,8 +466,9 @@ static void _node_fill_leaf(struct bptr *self, struct bptr_node *node,
       /* Advance only when another key is actually needed.  The unused step
        * after the final key need not fit, even for a valid template. */
       if (self->record_cnt != 0 || node->key_count != 0) *st += interval;
+      int64_t val = *st * 2;
       ((int64_t*)node->keys)[node->key_count] = *st;
-      ((int64_t*)node->vals)[node->key_count] = *st * 2;
+      memcpy(bptr_leaf_vali(self, node, node->key_count), &val, sizeof val);
     }
    self->record_cnt += node->key_count;
 }
@@ -549,7 +551,7 @@ static int _fixture_matches(const char *path, unsigned int lay_cnt,
 
 
 /**
- * @brief   Append @p node to the doubly linked list of its level
+ * @brief   Append @p node to the forward chain of its level
  *
  * Every level of the tree forms a single list crossing parent boundaries: the
  * rightmost child of a node is linked to the leftmost child of the next node
@@ -560,7 +562,7 @@ static int _fixture_matches(const char *path, unsigned int lay_cnt,
  * @param[in,out] prev_at_level  one entry per level; holds the index of the
  *                               node most recently created at that level, or
  *                               0 if none
- * @param[in,out] node           node to append; @c prev and @c next are set
+ * @param[in,out] node           new tail, with @c next set to zero
  *
  * @return  TEMP_FULL_OK on success; TEMP_FULL_E_CHAIN when the left sibling
  *          cannot be fetched
@@ -571,7 +573,6 @@ static int _level_chain_push(struct bptr *self, bptr_node_t *prev_at_level,
    struct bptr_node *prev_n;
 
    node->next = 0;
-   node->prev = prev_at_level[node->level];
    if (prev_at_level[node->level] == 0)
     {
       prev_at_level[node->level] = node->node_idx;
@@ -613,10 +614,10 @@ static int _node_fill(struct bptr *self, bptr_node_t *prev_at_level,
    int status;
 
    // base case
-   if (node->is_leaf)
+   if (node->level == 0)
     {
       _node_fill_leaf(self, node, st, interval,
-                      temp_shape_keys(shape, self->node_bound.leaf.up - 1u));
+                      temp_shape_keys(shape, self->node_md[1].up - 1u));
       *lmk = ((int64_t*)node->keys)[0];
       return TEMP_FULL_OK;
     }
@@ -628,7 +629,7 @@ static int _node_fill(struct bptr *self, bptr_node_t *prev_at_level,
    _node_brch_vals_set(self, node, 0, child->node_idx);
    bptr_node_unload(self, child);
 
-   for (uint32_t count = temp_shape_keys(shape, self->node_bound.brch.up - 1u);
+   for (uint32_t count = temp_shape_keys(shape, self->node_md[0].up - 1u);
         node->key_count < count; node->key_count++)
     {
       status = create_child(self, prev_at_level, node, st, interval,
@@ -813,11 +814,12 @@ static _Bool _gen_ascending(unsigned int lay_cnt, int64_t st, int64_t interval,
 /**
  * @brief   Number of records a perfectly full template of a layout holds
  *
- * Mirrors the capacity model `bptr_init' derives (`_bptr_bound_set' in
- * `core/src/bptr_core.c'): a leaf holds `rem_sz / (key_size + value_size)' keys
+ * Mirrors the capacity model `bptr_init' derives (`_bptr_node_md_set' in
+ * `core/src/bptr_node.h'): a leaf holds `rem_sz / (key_size + value_size)' keys
  * and an internal node `(rem_sz - ptr) / (key_size + ptr) + 1' children, and a
- * tree of @p lay_cnt levels is `brch.up^(lay_cnt - 1)' leaves of them.  The
- * generator writes 8-byte keys and values only, so those sizes are fixed here.
+ * tree of @p lay_cnt levels is `node_md[0].up^(lay_cnt - 1)' leaves of them.
+ * The generator writes 8-byte keys and values only, so those sizes are fixed
+ * here.
  *
  * @param[in]  lay_cnt    number of levels
  * @param[in]  is_lite    4-byte child pointers, 8-byte otherwise
@@ -942,7 +944,8 @@ struct fixture_reader {
    FILE *file;
    uint32_t node_size, ptr_size, leaf_keys, branch_keys;
    uint64_t nodes, records, seen_nodes, seen_records;
-   uint64_t *previous, *next;
+   _Bool *seen_level;
+   uint64_t *next;
    int64_t cursor, interval;
 };
 static uint64_t fixture_pointer(const unsigned char *p, uint32_t width)
@@ -977,15 +980,13 @@ static int fixture_node(struct fixture_reader *r, uint64_t index, uint64_t paren
    memcpy(&stored_level, metadata + 2, 2);
    memcpy(&keys, metadata + 4, 4);
    uint32_t requested = temp_shape_keys(shape, level == 0 ? r->leaf_keys : r->branch_keys);
-   uint64_t prev = fixture_pointer(metadata + 12 + 2u * r->ptr_size, r->ptr_size);
-   uint64_t next = fixture_pointer(metadata + 12 + r->ptr_size, r->ptr_size);
    if (index == 0 || ++r->seen_nodes > r->nodes ||
-       flags != (uint16_t)(BPTR_NODE_FLAG_VALID | (level == 0 ? BPTR_NODE_FLAG_LEAF : 0)) ||
+       flags != BPTR_NODE_FLAG_VALID ||
        stored_level != level || keys != requested ||
        fixture_pointer(metadata + 12, r->ptr_size) != parent ||
-       prev != r->previous[level] ||
-       (r->previous[level] != 0 && r->next[level] != index)) return TEMP_FULL_E_FIXTURE;
-   r->previous[level] = index; r->next[level] = next;
+       (r->seen_level[level] && r->next[level] != index)) return TEMP_FULL_E_FIXTURE;
+   r->seen_level[level] = 1;
+   r->next[level] = fixture_pointer(metadata + 12 + r->ptr_size, r->ptr_size);
    if (level == 0) {
       for (uint32_t i = 0; i < keys; i++) {
          int64_t key, value;
@@ -1046,16 +1047,16 @@ static int _shape_fixture_matches(const char *path, unsigned int levels,
        fixture_pointer(header + 28 + 2u * reader.ptr_size, reader.ptr_size) != 0) {
       status = TEMP_FULL_E_FIXTURE; goto finish;
    }
-   reader.previous = calloc(levels, sizeof *reader.previous);
+   reader.seen_level = calloc(levels, sizeof *reader.seen_level);
    reader.next = calloc(levels, sizeof *reader.next);
-   if (reader.previous == NULL || reader.next == NULL) { status = TEMP_FULL_E_ALLOC; goto finish; }
+   if (reader.seen_level == NULL || reader.next == NULL) { status = TEMP_FULL_E_ALLOC; goto finish; }
    status = fixture_node(&reader, root, 0, levels - 1u, shape->root, &leftmost);
    if (status == TEMP_FULL_OK && (reader.seen_nodes != counts->nodes || reader.seen_records != counts->records))
       status = TEMP_FULL_E_FIXTURE;
    for (unsigned int i = 0; status == TEMP_FULL_OK && i < levels; i++)
       if (reader.next[i] != 0) status = TEMP_FULL_E_FIXTURE;
 finish:
-   free(reader.previous); free(reader.next);
+   free(reader.seen_level); free(reader.next);
    fclose(reader.file);
    return status;
 }

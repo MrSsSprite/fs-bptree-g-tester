@@ -37,13 +37,15 @@ Live-node metadata occupies 64 bytes:
 
 | Offset | Width | Meaning |
 | --- | --- | --- |
-| 0 | 2 | flags: bit 0 valid, bit 1 leaf |
+| 0 | 2 | flags: bit 0 valid (all other bits 0; leaves have level 0) |
 | 2 | 2 | level |
 | 4 | 4 | key count K |
 | 8 | 4 | checksum, currently unused |
 | 12 | pointer | parent index |
-| 12 + pointer | pointer | next sibling |
-| 12 + 2 * pointer | pointer | previous sibling |
+| 12 + pointer | pointer | next sibling index, or 0 at the end of the level |
+
+The remaining metadata bytes (20–63 in lite mode and 28–63 in normal mode)
+are unspecified. Readers ignore them even when they are nonzero.
 
 Key bytes begin at offset 64: K tightly packed fixed-width keys. Immediately
 after the **occupied** keys, a leaf stores K fixed-width values; an internal
@@ -60,11 +62,12 @@ accommodate at least two branch keys and one leaf record. Zero-width records
 are not supported by this utility API.
 
 Every live block must be reachable exactly once through root child links.
-Child/parent links are reciprocal. The independently derived level order must
-match both sibling directions. Every remaining block must be on the free list
-exactly once. A free block has valid bit 0 clear and its next-free index at
-offset 2; other flag bits and bytes are undefined. Checksums, padding, unused
-payload bytes, and unused header bytes are ignored.
+Child/parent links are reciprocal. At each level, the `next` links must match
+the order derived from child arrays, including across parent boundaries.
+Every remaining block must be on the free list exactly once. A free block
+has valid bit 0 clear and its next-free index at offset 2. Other flag bits
+and bytes are undefined. Checksums, padding, unused payload bytes, and unused
+header bytes are ignored.
 
 The fixture API supports heights 0 through 254. This is an explicit utility
 limit, independent of cache capacity. Verification is bounded by the actual

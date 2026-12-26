@@ -17,7 +17,7 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(@D)
 	$(CC) $(OBJS) -o $@
 
-$(OBJ_DIR)/$(TARGET_NAME)/%.o: %.c
+$(OBJ_DIR)/$(TARGET_NAME)/%.o: %.c $(wildcard $(TU_SRC_DIR)/*.h) $(wildcard $(CORE_DIR)/*.h) $(wildcard $(SRC_DIR)/*.h) $(wildcard $(TEST_HELPER_DIR)/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
 

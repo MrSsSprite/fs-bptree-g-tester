@@ -83,7 +83,7 @@ static struct bptr_node *split_descend(struct bptr *self, int64_t key,
 /*-------------------------------- Test Units --------------------------------*/
 void test_full_split(void)
 {
-   char inst[PATH_MAX], path[PATH_MAX], pattern[PATH_MAX], msg[PATH_MAX + 160];
+   char inst[PATH_MAX], path[PATH_MAX], pattern[PATH_MAX], msg[PATH_MAX * 3 + 256];
    char err[PATH_MAX + 128];
    const struct template *tmpls;
    size_t tmpl_cnt;
@@ -119,8 +119,8 @@ void test_full_split(void)
       TEST_ASSERT_NOT_NULL_MESSAGE(bptr, msg);
 
       lay.lay_cnt = tmpl->lay_cnt;
-      lay.leaf_up = (unsigned int)bptr->node_bound.leaf.up;
-      lay.brch_up = (unsigned int)bptr->node_bound.brch.up;
+      lay.leaf_up = (unsigned int)bptr->node_md[1].up;
+      lay.brch_up = (unsigned int)bptr->node_md[0].up;
       lay.rec_cnt = bptr->record_cnt;
       height = bptr->height;
       node_size = bptr->node_size;

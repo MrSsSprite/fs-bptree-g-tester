@@ -47,9 +47,9 @@ class KeyValueOverflow(unittest.TestCase):
         capacity = (size - 64) // 16
         for offset in range(size, len(image), size):
             flags, level, key_count = struct.unpack_from("=HHI", image, offset)
-            if not flags & 2:
+            self.assertEqual(flags, 1)
+            if level != 0:
                 continue
-            self.assertEqual(level, 0)
             self.assertEqual(key_count, capacity)
             for index in range(key_count):
                 key = struct.unpack_from("=q", image, offset + 64 + index * 8)[0]

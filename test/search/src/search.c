@@ -25,7 +25,7 @@ static void _remove(void);
 void search_require(_Bool ok, const char *fmt, ...)
 {
    char message[PATH_MAX + 512];
-   char context[PATH_MAX * 2 + 512];
+   char context[PATH_MAX * 2 + 520];
    va_list args;
 
    if (ok) return;
@@ -181,15 +181,18 @@ void search_check(int64_t key, size_t leaf, bptr_node_ki_t idx, _Bool found)
                   ": expected leaf %" PRIuFAST64 " index %" PRIu32
                   " found %d; actual leaf NULL errno %d", s->tmpl->path, key,
                   expected->node_idx, idx, found, bptr_errno);
-   search_require(result.node->is_leaf &&
+   search_require(result.node->level == 0 &&
+                  result.node->flags == BPTR_NODE_FLAG_VALID &&
                   result.node->node_idx == expected->node_idx &&
                   result.node->key_count == expected->count &&
                   result.idx == idx && result.is_found == found,
                   "%s: query %" PRIi64 ": expected leaf %" PRIuFAST64
                   " index %" PRIu32 " found %d; actual leaf %" PRIuFAST64
-                  " index %" PRIu32 " found %d errno %d", s->tmpl->path, key,
+                  " index %" PRIu32 " found %d level %" PRIu16
+                  " flags 0x%" PRIx16 " errno %d", s->tmpl->path, key,
                   expected->node_idx, idx, found, result.node->node_idx,
-                  result.idx, result.is_found, bptr_errno);
+                  result.idx, result.is_found, result.node->level,
+                  result.node->flags, bptr_errno);
    if (found)
     {
       __int128 value = (__int128)key * 2;
@@ -199,7 +202,7 @@ void search_check(int64_t key, size_t leaf, bptr_node_ki_t idx, _Bool found)
                      s->tmpl->path, key);
       memcpy(&actual_key, result.node->keys + idx * sizeof actual_key,
               sizeof actual_key);
-      memcpy(&actual_value, (char *)result.node->vals + idx * sizeof actual_value,
+      memcpy(&actual_value, bptr_leaf_vali(s->tree, result.node, idx),
               sizeof actual_value);
       search_require(actual_key == key && actual_value == (int64_t)value,
                      "%s: query %" PRIi64 ": expected key/value %" PRIi64
@@ -330,7 +333,7 @@ static void _verify(void)
 static void _catalog(void)
 {
    struct search_state *s = &search_state;
-   bptr_node_t index = s->tree->root_idx, previous = 0;
+   bptr_node_t index = s->tree->root_idx;
    uint64_t total = 0;
    size_t capacity = 0;
    uint32_t depth = 0;
@@ -346,7 +349,11 @@ static void _catalog(void)
       s->refs[1] = bptr_node_fetch(s->tree, index);
       search_require(s->refs[1] != NULL, "%s: cannot read oracle node %"
                      PRIuFAST64 ": %d", s->tmpl->path, index, bptr_errno);
-      if (s->refs[1]->is_leaf) break;
+      search_require(s->refs[1]->flags == BPTR_NODE_FLAG_VALID,
+                     "%s: invalid flags 0x%" PRIx16 " on oracle node %"
+                     PRIuFAST64, s->tmpl->path, s->refs[1]->flags,
+                     s->refs[1]->node_idx);
+      if (s->refs[1]->level == 0) break;
       child = _node_brch_vals_get(s->tree, s->refs[1], 0);
       bptr_node_unload(s->tree, s->refs[1]);
       s->refs[1] = NULL;
@@ -357,9 +364,9 @@ static void _catalog(void)
     {
       struct bptr_node *node = s->refs[1];
       struct search_leaf *leaf;
-      bptr_node_t next = node->next;
 
-      search_require(node->is_leaf && node->level == 0 && node->prev == previous &&
+      search_require(node->level == 0 && node->flags == BPTR_NODE_FLAG_VALID &&
+                     node->node_idx == index &&
                      node->key_count > 0 && total <= s->record_count &&
                      node->key_count <= s->record_count - total &&
                      s->leaf_count < s->tree->node_cnt,
@@ -386,14 +393,14 @@ static void _catalog(void)
                      "%s: unexpected first key in oracle leaf %" PRIuFAST64,
                      s->tmpl->path, node->node_idx);
       total += node->key_count;
-      previous = node->node_idx;
+      index = node->next;
       bptr_node_unload(s->tree, node);
       s->refs[1] = NULL;
-      if (next == 0) break;
+      if (index == 0) break;
       bptr_errno = 0;
-      s->refs[1] = bptr_node_fetch(s->tree, next);
+      s->refs[1] = bptr_node_fetch(s->tree, index);
       search_require(s->refs[1] != NULL, "%s: cannot read next oracle leaf %"
-                     PRIuFAST64 ": %d", s->tmpl->path, next, bptr_errno);
+                     PRIuFAST64 ": %d", s->tmpl->path, index, bptr_errno);
     }
    search_require(total == s->record_count, "%s: incomplete oracle leaf chain",
                   s->tmpl->path);

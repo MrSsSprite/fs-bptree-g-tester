@@ -103,7 +103,7 @@ int main(int argc, char *argv[])
  */
 void test_temp(void)
 {
-   char msg[PATH_MAX + 160], err[PATH_MAX + 128];
+   char msg[PATH_MAX * 2 + 256], err[PATH_MAX + 128];
    const struct template *tmpls;
    size_t cnt;
 

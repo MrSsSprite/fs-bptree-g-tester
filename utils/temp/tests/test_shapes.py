@@ -91,16 +91,14 @@ class Image:
         for index, (node, parent, _) in enumerate(nodes, 1):
             layer = layers[node.level]
             position = layer.index(index)
-            previous = layer[position - 1] if position else 0
             following = layer[position + 1] if position + 1 < len(layer) else 0
             keys = [child.first for child in node.children[1:]] if node.level else node.keys
             values = ([indices[id(child)] for child in node.children] if node.level
                       else [key * 2 for key in node.keys])
             block = bytearray(NODE_SIZE)
-            struct.pack_into("=HHII", block, 0, 1 if node.level else 3,
+            struct.pack_into("=HHII", block, 0, 1,
                              node.level, len(keys), 0)
-            struct.pack_into("=" + self.pointer * 3, block, 12,
-                             parent, following, previous)
+            struct.pack_into("=" + self.pointer * 2, block, 12, parent, following)
             struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
             value_type = self.pointer if node.level else "q"
             struct.pack_into("=" + value_type * len(values), block,
@@ -118,8 +116,8 @@ class Image:
         def visit(index, path=()):
             offset = index * NODE_SIZE
             flags, level, size = struct.unpack_from("=HHI", data, offset)
-            parent, following, previous = struct.unpack_from(
-                "=" + self.pointer * 3, data, offset + 12)
+            parent, following = struct.unpack_from(
+                "=" + self.pointer * 2, data, offset + 12)
             keys = list(struct.unpack_from("=" + "q" * size, data, offset + 64))
             value_type = self.pointer if level else "q"
             value_count = size + 1 if level else size
@@ -127,7 +125,7 @@ class Image:
                                             data, offset + 64 + size * 8))
             result["paths"][path] = {"index": index, "flags": flags,
                 "level": level, "count": size, "parent": parent,
-                "next": following, "prev": previous, "keys": keys, "values": values}
+                "next": following, "keys": keys, "values": values}
             if level:
                 for child, child_index in enumerate(values):
                     visit(child_index, (*path, child))
@@ -242,7 +240,6 @@ class Shapes(unittest.TestCase):
         for layer in layers.values():
             layer.sort()
             for position, (_, node) in enumerate(layer):
-                self.assertEqual(node["prev"], layer[position - 1][1]["index"] if position else 0)
                 self.assertEqual(node["next"], layer[position + 1][1]["index"]
                                  if position + 1 < len(layer) else 0)
 
@@ -418,6 +415,57 @@ class Shapes(unittest.TestCase):
         self.assert_bad(result)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_verification_and_reuse_ignore_unused_node_metadata(self):
+        overrides = {(): 1}
+        for normal in (False, True):
+            with self.subTest(normal=normal):
+                image = Image(normal)
+                data = image.encode(image.tree(3, overrides))
+                end = 12 + 2 * image.pointer_size
+                for block in range(NODE_SIZE, len(data), NODE_SIZE):
+                    data[block + end:block + 64] = b"\xa5" * (64 - end)
+                directory = self.root / str(normal)
+                directory.mkdir()
+                path = directory / shape_name(3, 0, 2, overrides)
+                path.write_bytes(data)
+                result, _ = self.generate(normal, 3, overrides, directory=directory)
+                self.assert_ok(result)
+                self.assertIn("reused", result.stdout)
+                self.assertEqual(path.read_bytes(), data)
+                # Successful verification can change the unused header bytes.
+                self.assert_ok(self.verify(path))
+
+    def test_broken_forward_links_rejected_by_verification_and_reuse(self):
+        overrides = {(): 1}
+        for normal in (False, True):
+            image = Image(normal)
+            original = image.encode(image.tree(4, overrides))
+            paths = image.decode(original)["paths"]
+            last = image.branch_max
+            # Exercise level boundaries and the transition between two parents.
+            for label, source, target in [
+                ("root-loop", (), ()),
+                ("branch-loop", (0,), (0,)),
+                ("branch-cut", (0, last), None),
+                ("branch-skip", (0, last), (1, 1)),
+                ("branch-tail", (1, last), (0, 0)),
+                ("leaf-cut", (0, last, last), None),
+                ("leaf-tail", (1, last, last), (0, 0, 0)),
+            ]:
+                with self.subTest(normal=normal, mutation=label):
+                    data = bytearray(original)
+                    offset = paths[source]["index"] * NODE_SIZE + 12 + image.pointer_size
+                    struct.pack_into("=" + image.pointer, data, offset,
+                                     0 if target is None else paths[target]["index"])
+                    directory = self.root / f"{normal}-{label}"
+                    directory.mkdir()
+                    path = directory / shape_name(4, 0, 2, overrides)
+                    path.write_bytes(data)
+                    result, _ = self.generate(normal, 4, overrides, directory=directory)
+                    self.assert_bad(result)
+                    self.assertEqual(path.read_bytes(), data)
+                    self.assert_bad(self.verify(path))
+
     def test_corrupted_custom_images_are_never_reused_or_modified(self):
         for normal in (False, True):
             image = Image(normal)
@@ -572,7 +620,8 @@ class Shapes(unittest.TestCase):
             decoded = image.decode(data)
             first_leaf = decoded["paths"][(0, 0, 0)]["index"]
             second_branch = decoded["paths"][(0, 1)]["index"]
-            mutations = [(first_leaf * NODE_SIZE, "H", 1),
+            mutations = [(first_leaf * NODE_SIZE, "H", 0),
+                         (first_leaf * NODE_SIZE, "H", 3),
                          (first_leaf * NODE_SIZE + 12, image.pointer, 0),
                          (first_leaf * NODE_SIZE + 12 + image.pointer_size, image.pointer, 0),
                          (second_branch * NODE_SIZE + 12, image.pointer, 0),

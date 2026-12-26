@@ -25,11 +25,10 @@ class Image:
         pointer_size = 8 if normal else 4
         self.children_max = (size - 64 - pointer_size) // (8 + pointer_size) + 1
 
-    def node(self, level, keys, values, parent=0, previous=0, following=0):
+    def node(self, level, keys, values, parent=0, following=0):
         block = bytearray(self.size)
-        struct.pack_into("=HHII", block, 0, 1 if level else 3, level, len(keys), 0)
-        struct.pack_into("=" + self.pointer * 3, block, 12,
-                         parent, following, previous)
+        struct.pack_into("=HHII", block, 0, 1, level, len(keys), 0)
+        struct.pack_into("=" + self.pointer * 2, block, 12, parent, following)
         struct.pack_into("=" + "q" * len(keys), block, 64, *keys)
         value_type = self.pointer if level else "q"
         struct.pack_into("=" + value_type * len(values), block,
@@ -85,14 +84,13 @@ class Image:
                 separators = [leaf[0] for leaf in leaves[offset + 1:offset + count]]
                 blocks.append(self.node(
                     1, separators, leaf_indices[offset:offset + count], parent=1,
-                    previous=2 if index else 0, following=0 if index else 3,
+                    following=0 if index else 3,
                 ))
                 parents += [index + 2] * count
                 offset += count
         for index, leaf in enumerate(leaves):
             blocks.append(self.node(
                 0, leaf, [2 * key for key in leaf], parent=parents[index],
-                previous=leaf_indices[index - 1] if index else 0,
                 following=leaf_indices[index + 1] if index + 1 < len(leaves) else 0,
             ))
         return bytearray(b"".join(blocks))
@@ -234,8 +232,10 @@ class VerifierOccupancy(unittest.TestCase):
         for normal in (False, True):
             image = Image(normal, 128)
             for index in (1, 2, 3):
-                for flags, message in ((2, "leaf node flags not valid"),
-                                       (1, "leaf node flags not marked as leaf")):
+                for flags, message in ((0, "leaf node flags not valid"),
+                                       (2, "leaf node flags not valid"),
+                                       (3, "leaf node flags have unknown bits"),
+                                       (0x8001, "leaf node flags have unknown bits")):
                     with self.subTest(normal=normal, index=index, flags=flags):
                         data = image.template() if index == 1 else image.split()
                         struct.pack_into("=H", data, image.size * index, flags)
@@ -246,7 +246,9 @@ class VerifierOccupancy(unittest.TestCase):
             image = Image(normal, 128)
             for index in (1, 2, 3):
                 for flags, message in ((0, "internal node flags not valid"),
-                                       (3, "internal node flags marked as leaf")):
+                                       (2, "internal node flags not valid"),
+                                       (3, "internal node flags have unknown bits"),
+                                       (0x8001, "internal node flags have unknown bits")):
                     with self.subTest(normal=normal, index=index, flags=flags):
                         data = image.split(2)
                         struct.pack_into("=H", data, image.size * index, flags)

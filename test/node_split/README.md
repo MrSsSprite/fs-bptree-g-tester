@@ -6,13 +6,50 @@ tree from the file it was written to. Full templates exercise propagation to a
 new root. Custom occupancy templates also exercise a leaf split absorbed by an
 existing parent and a cascade absorbed below the root.
 
-Everything here drives the library through its **internal** node API: the
-public insert API is a stub that exits with `BPTR_E_TODO`, and the split is
-`BPTR_STATIC` unless the library is compiled with `BPTR_TESTING`, which
-`config.mk` passes for every unit (see `src/bptr_static.h`, the test-side
-declaration of the function).
+The template runner calls the internal split function directly using
+`BPTR_TESTING` from `config.mk` and the declaration in `src/bptr_static.h`.
+The separate rollback runner uses `bptr_insert` to exercise the full error
+return path. It builds its own fixtures.
 
-## Running it
+## Split rollback
+
+Run from the repository root. No templates or external tools are needed.
+
+```sh
+make -C test/node_split check-rollback
+
+# Keep sanitizer objects separate from the shared core objects.
+make -C test/node_split check-rollback CC=clang \
+  OBJ_DIR="$PWD/.cache/split-asan/obj" BIN_DIR="$PWD/.cache/split-asan/bin" \
+  CFLAGS='-Wall -Wextra -g -O1 -fsanitize=address -fno-omit-frame-pointer'
+```
+
+`checks/rollback.c` builds as `bin/node_split_rollback`. Its private copy of
+`bptr_node.o` redirects node reads and fetches to test wrappers. They record
+failed child fetches, count rereads after eviction and can fail one selected
+read with `BPTR_E_FACCESS`. All other reads use the real file and cache.
+
+- Both leaf halves run in normal and lite mode with 4, 8 and 24 byte values.
+  After inserting 90 down to 20, the lite root still has a spare separator.
+  Inserting 100, 110 and 120 splits the rightmost leaf and fills the root.
+- Five-slot cases cover all three internal split arms, a splitting root,
+  and left, middle and right children of a non-full parent.
+- Three- and four-level trees exercise recursive rollback at cache capacities
+  6–7 and 6–9 respectively. A 64-slot run grows a full tree from four levels
+  to five while every internal frame defers its left-side insertion.
+- Read errors cover an evicted child and failures before and during root
+  promotion. A separate `bptr_node_new` probe checks immediate reuse after a
+  failed parent load and fetches the unlinked allocation again after eviction.
+
+The insert harness checks the exact error and retains failed fixtures under
+`.cache/node_split/`. Live and reopened checks compare metadata, walk all
+children, check parent and level, validate separators and sibling chains,
+compare every record against the independent model and look up each key.
+The closed-file verifier also checks free-list accounting. Two copies of the
+reuse case allow one to be reopened after failure while the other goes
+directly from failed insert 10 to successful insert 126 on the same handle.
+
+## Running the template runner
 
 From the repository root, because the tests and the tools use paths relative to
 it.  The unit tests the templates it is **given** and never prepares one: the
@@ -327,7 +364,7 @@ make -C test/node_split check
 python3 test/node_split/checks/integration.py
 ```
 
-`check` runs the standalone sampler binary, four fixture-loader tests,
+`check` runs the rollback suite, the standalone sampler binary, four fixture-loader tests,
 exact verifier-argument checks and 16 instrumented lifecycle scenarios.
 The driver treats injected verification, removal
 and unload failures as passing checks only when call ordering, retained-image
@@ -349,30 +386,28 @@ before copying. Existing template and instance directories are left untouched.
 
 ## What `temp_verify` checks
 
-- height (inferred for full fixtures or explicitly supplied for custom inserted images), `root_idx`,
-  the number of records and the number of nodes;
-- the leaf layer: one global chain, `prev`/`next` and `parent` of every leaf,
-  `is_leaf`, every key against the `st`/`interval` lattice, every value against
-  `key * 2`, and the position and value of the inserted key when there is one;
-- every internal layer: the chain from both ends, `flags`, `level`, the
-  separator keys (`key[i]` is the leftmost key of the subtree of child `i + 1`)
-  and, without an inserted record, the exact requested occupancy at every path;
-- independently calculated original record, node and leaf totals, and final
-  node totals against both the header and the actual traversal.
+- The root index must be nonzero. The verifier derives the expected height
+  for full fixtures and uses the supplied height for custom inserted images.
+- At each level, the `next` chain must follow child order across parent
+  boundaries and end at zero.
+- Every node must have the correct `parent`, `flags`, `level` and legal occupancy.
+  Pristine fixtures must match the requested occupancy at every path.
+- Original leaf records must follow the `st`/`interval` lattice and have value
+  `key * 2`. The verifier checks the position and value of any inserted record.
+- Each internal separator `key[i]` must equal the leftmost key in the subtree
+  of child `i + 1`.
+- The verifier calculates the original record, node and leaf totals independently
+  and checks final node totals against both the header and the traversal.
 
 Not checked: checksums (`checksum` is not implemented by the library), the free
 list, and the exact size of the two nodes a split produces (a B+tree split that
 distributed the keys differently would still be a valid tree).
 
-## Limits
+## Template runner limits
 
 - Only full leaves are split. Custom fixtures cover existing parents and
   higher ancestors with space; inserting into a non-full leaf is outside the
   internal split API's preconditions.
-- The failure paths of `bptr_node_split` (a full node cache, a failed fetch, a
-  failed allocation) are not covered; with a cache too small to hold the path
-  from the root to the leaf the library reports `BPTR_E_CACHE_FULL` and leaves
-  the tree unchanged, which no case asserts.
 - A template with `interval / 2 == 0` is only guarded, not split; the notice
   names it. Taller trees cover pairwise branch-role projections rather than
   every possible combination across all levels.
