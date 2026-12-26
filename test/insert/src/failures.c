@@ -82,14 +82,24 @@ static bptr_node_t child(struct bptr_node *node, uint32_t slot)
 
 /* Read child IDs before the probe, then reopen so collection cannot warm the
  * two-slot cache whose exhausted state is being tested. */
-static void leaf_indices(bptr_node_t *first, bptr_node_t *last)
+static void leaf_indices(bptr_node_t *first, bptr_node_t *last,
+                         bptr_node_t spare[2])
 {
     pin(insert_state.tree->root_idx, 0);
     insert_require(insert_state.refs[0]->level == 1 &&
-                   insert_state.refs[0]->key_count > 0,
-                   "failure fixture must have a branch root and leaf children");
+                   insert_state.refs[0]->key_count >= 3,
+                   "failure fixture requires at least four leaf children");
     *first = child(insert_state.refs[0], 0);
     *last = child(insert_state.refs[0], insert_state.refs[0]->key_count);
+    if (spare) {
+        spare[0] = child(insert_state.refs[0], 1);
+        spare[1] = child(insert_state.refs[0], 2);
+        insert_require(spare[0] != spare[1], "need two distinct spare leaves");
+        for (size_t i = 0; i < 2; ++i)
+            insert_require(spare[i] && spare[i] != *first && spare[i] != *last &&
+                           spare[i] != insert_state.tree->root_idx,
+                           "invalid spare leaf in cache fixture");
+    }
     insert_require(*first != 0 && *last != 0 && *first != *last &&
                    *first != insert_state.tree->root_idx &&
                    *last != insert_state.tree->root_idx,
@@ -98,13 +108,11 @@ static void leaf_indices(bptr_node_t *first, bptr_node_t *last)
     insert_reopen(BPTR_CACHE_CAPACITY_MIN);
 }
 
-static void require_reusable_slots(bptr_node_t first, bptr_node_t last)
+static void require_reusable_slots(const bptr_node_t spare[2])
 {
-    /* Holding both leaves at once requires both cache slots to be available.
-     * This detects a reference leaked by the failed search, independently of
-     * any undocumented rollback of record contents. */
-    pin(first, 0);
-    pin(last, 1);
+    /* Reacquiring the original pins could hit the cache even with a leak. */
+    pin(spare[0], 0);
+    pin(spare[1], 1);
     release(0);
     release(1);
 }
@@ -116,35 +124,35 @@ void test_insert_cache_errors(void)
     for (unsigned layout = 0; layout < 2; layout++) {
         if (insert_scenario_layout >= 0 &&
             layout != (unsigned)insert_scenario_layout) continue;
-        bptr_node_t first, last;
+        bptr_node_t first, last, spare[2];
 
         prepare("cache-root", (_Bool)layout);
-        leaf_indices(&first, &last);
+        leaf_indices(&first, &last, spare);
         pin(first, 0);
         pin(last, 1);
         insert_expect_error(&key, &replacement, BPTR_E_CACHE_FULL,
                             "root cache fetch");
         release(0);
         release(1);
-        require_reusable_slots(first, last);
+        require_reusable_slots(spare);
         insert_discard();
 
         prepare("cache-descendant", (_Bool)layout);
-        leaf_indices(&first, &last);
+        leaf_indices(&first, &last, spare);
         pin(insert_state.tree->root_idx, 0);
         pin(last, 1);
         insert_expect_error(&key, &replacement, BPTR_E_CACHE_FULL,
                             "descendant cache fetch");
         release(0);
         release(1);
-        require_reusable_slots(first, last);
+        require_reusable_slots(spare);
         insert_discard();
 
         /* Both search nodes are already pinned, so an absent-key search can
          * finish without a free slot. Inserting into this full target leaf
          * then needs an additional node while both slots remain occupied. */
         prepare("cache-split", (_Bool)layout);
-        leaf_indices(&first, &last);
+        leaf_indices(&first, &last, spare);
         pin(insert_state.tree->root_idx, 0);
         pin(first, 1);
         const int64_t fresh = -101;
@@ -163,6 +171,7 @@ void test_insert_cache_errors(void)
                             "full-leaf split allocation");
         release(0);
         release(1);
+        require_reusable_slots(spare);
         insert_discard();
     }
 }
@@ -205,7 +214,7 @@ void test_insert_io_errors(void)
         insert_discard();
 
         prepare("io-descendant", (_Bool)layout);
-        leaf_indices(&first, &last);
+        leaf_indices(&first, &last, NULL);
         root = insert_state.tree->root_idx;
         node_size = insert_state.tree->node_size;
         /* This condition is a fixture requirement, never an insertion or
